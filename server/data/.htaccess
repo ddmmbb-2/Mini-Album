@@ -1,0 +1,9 @@
+# 禁止直接透過 HTTP 讀取 data/ 內的 SQLite 與原檔，一律經由 api.php 輸出
+Options -Indexes
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

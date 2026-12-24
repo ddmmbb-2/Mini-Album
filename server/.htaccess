@@ -1,0 +1,31 @@
+# Mini Album v2 根目錄設定（Apache）
+Options -Indexes
+
+# 禁止直接存取 SQLite 資料庫與隱藏檔
+<FilesMatch "\.(sqlite|sqlite3|db|wal|shm|log|gitkeep)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "^\.">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 嘗試調高 PHP 上傳與執行時間上限（供影片備份與壓縮用）
+<IfModule mod_php.c>
+    php_value upload_max_filesize 500M
+    php_value post_max_size 512M
+    php_value memory_limit 512M
+    php_value max_execution_time 600
+</IfModule>

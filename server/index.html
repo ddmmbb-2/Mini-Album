@@ -1,0 +1,1421 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mini Album — 私人相簿</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #181b22;
+      --surface-2: #222631;
+      --border: #2c313f;
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --accent: #4f8cff;
+      --accent-hover: #3b78eb;
+      --ok: #34d399;
+      --danger: #f87171;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .hidden { display: none !important; }
+
+    /* Auth Card */
+    .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .auth-card { width: 100%; max-width: 390px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px 24px; }
+    .auth-card h1 { margin: 0 0 6px; font-size: 22px; }
+    .auth-card p { margin: 0 0 20px; font-size: 13px; color: var(--muted); }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 13px; color: var(--muted); }
+    .field input, .field select {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 10px 12px; border-radius: 8px; font-size: 14px; outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+    .auth-err { color: var(--danger); font-size: 13px; margin-bottom: 12px; min-height: 18px; }
+
+    /* App Layout */
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px 36px 80px 16px; /* 右側留給 Google Photos 式時間線滑桿 */
+    }
+    @media (max-width: 640px) {
+      .container { padding: 14px 28px 70px 12px; }
+    }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    .brand span { font-size: 12px; color: var(--muted); }
+    .header-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .stats-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; font-size: 13px; }
+    .stat-pill { background: var(--surface); border: 1px solid var(--border); padding: 5px 12px; border-radius: 999px; color: var(--muted); }
+    .stat-pill strong { color: var(--text); font-weight: 600; }
+    .stat-pill.saved strong { color: var(--ok); }
+
+    .upload-zone {
+      background: var(--surface);
+      border: 2px dashed var(--border);
+      border-radius: 14px;
+      padding: 20px 18px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 14px;
+    }
+    .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: rgba(79,140,255,0.06); }
+    .upload-title { font-size: 15px; font-weight: 600; }
+    .upload-zone p { margin: 5px 0 0; color: var(--muted); font-size: 12.5px; }
+    .upload-opts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .upload-opts label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600;
+      cursor: pointer; text-decoration: none; transition: background 0.15s;
+    }
+    .btn-block { width: 100%; padding: 10px 14px; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost:hover { background: #2c3242; }
+    .btn-danger { background: rgba(248,113,113,0.15); color: var(--danger); border: 1px solid rgba(248,113,113,0.35); }
+    .btn-danger:hover { background: rgba(248,113,113,0.25); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .upload-progress { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+    .progress-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; gap: 8px; }
+    .progress-track { height: 7px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+    .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s; }
+    .upload-log { max-height: 150px; overflow-y: auto; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+    .log-ok { color: var(--ok); }
+    .log-skip { color: var(--warn); }
+    .log-err { color: var(--danger); }
+
+    /* Sticky Timeline Header */
+    .sticky-date {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(15, 17, 21, 0.88);
+      backdrop-filter: blur(10px);
+      padding: 8px 2px;
+      margin-bottom: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      border-bottom: 1px solid rgba(44, 49, 63, 0.6);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sticky-date small { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+    /* Day Sections */
+    .day-group { margin-bottom: 22px; scroll-margin-top: 48px; }
+    .day-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #d6dce8;
+      margin: 0 0 8px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .day-title small { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 5px;
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: repeat(3, 1fr); gap: 3px; }
+    }
+    .tile {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      background: var(--surface);
+      border-radius: 5px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s; }
+    .tile:hover img { transform: scale(1.04); }
+    .video-placeholder { font-size: 11px; color: var(--muted); text-align: center; padding: 8px; word-break: break-all; }
+    .play-icon {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 38px; height: 38px; border-radius: 999px; background: rgba(0,0,0,0.62);
+      color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; padding-left: 3px; pointer-events: none;
+    }
+    .tile-badge {
+      position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,0.68);
+      color: #e2e8f0; font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    }
+    .tile-badge-left {
+      position: absolute; left: 5px; bottom: 5px; background: rgba(0,0,0,0.68);
+      color: #fbbf24; font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    }
+    .empty { text-align: center; padding: 50px 20px; color: var(--muted); font-size: 14px; }
+
+    /* Google Photos–style Right Timeline Scrubber */
+    .scrubber {
+      position: fixed;
+      top: 76px;
+      right: 4px;
+      bottom: 24px;
+      width: 24px;
+      z-index: 40;
+      touch-action: none;
+      user-select: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: ns-resize;
+    }
+    .scrubber-track {
+      position: relative;
+      width: 4px;
+      height: 100%;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+    }
+    .scrubber-thumb {
+      position: absolute;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 10px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+      pointer-events: none;
+    }
+    .scrubber-tick {
+      position: absolute;
+      right: 8px;
+      transform: translateY(-50%);
+      font-size: 9px;
+      color: var(--muted);
+      pointer-events: none;
+      white-space: nowrap;
+      opacity: 0.7;
+    }
+    .scrubber-bubble {
+      position: fixed;
+      right: 36px;
+      transform: translateY(-50%);
+      background: #232a3a;
+      border: 1px solid var(--accent);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+      pointer-events: none;
+      z-index: 45;
+      white-space: nowrap;
+    }
+
+    /* Admin Modal */
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 90; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal { width: 100%; max-width: 560px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; max-height: 85vh; overflow-y: auto; }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .modal-head h2 { margin: 0; font-size: 17px; }
+    .user-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 18px; }
+    .user-table th, .user-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    .user-table th { color: var(--muted); font-weight: 500; }
+    .add-user-row { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 8px; align-items: end; }
+    @media (max-width: 560px) { .add-user-row { grid-template-columns: 1fr; } }
+
+    /* Lightbox */
+    .lightbox { position: fixed; inset: 0; background: rgba(8,10,14,0.95); z-index: 100; display: grid; grid-template-columns: 1fr 320px; }
+    @media (max-width: 820px) {
+      .lightbox { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+      .lb-side { max-height: 44vh; border-left: none !important; border-top: 1px solid var(--border); }
+    }
+    .lb-main { position: relative; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: hidden; }
+    .lb-main img, .lb-main video { max-width: 100%; max-height: 92vh; object-fit: contain; border-radius: 6px; }
+    .lb-nav {
+      position: absolute; top: 50%; transform: translateY(-50%); background: rgba(24,27,34,0.8);
+      color: #fff; border: 1px solid var(--border); width: 42px; height: 42px; border-radius: 999px; font-size: 20px; cursor: pointer;
+    }
+    .lb-prev { left: 14px; }
+    .lb-next { right: 14px; }
+    .lb-close {
+      position: absolute; top: 14px; right: 14px; background: rgba(24,27,34,0.85);
+      color: #fff; border: 1px solid var(--border); width: 38px; height: 38px; border-radius: 999px; font-size: 18px; cursor: pointer;
+    }
+    .lb-side { background: var(--surface); border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .lb-side h3 { margin: 0; font-size: 15px; word-break: break-all; }
+    .meta-list { display: grid; grid-template-columns: 92px 1fr; gap: 8px 10px; font-size: 13px; }
+    .meta-label { color: var(--muted); }
+    .meta-val { color: var(--text); word-break: break-word; }
+    .lb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+  </style>
+  <link rel="stylesheet" href="album.css?v=4.3.0">
+</head>
+<body>
+  <!-- Auth -->
+  <div id="authView" class="auth-wrap hidden">
+    <form class="auth-card" id="authForm">
+      <h1 id="authTitle">Mini Album</h1>
+      <p id="authDesc">請登入你的帳號</p>
+      <div class="field">
+        <label for="authUser">帳號</label>
+        <input id="authUser" type="text" autocomplete="username" required minlength="3" maxlength="32" placeholder="例如 admin">
+      </div>
+      <div class="field">
+        <label for="authPass">密碼</label>
+        <input id="authPass" type="password" autocomplete="current-password" required minlength="6" placeholder="至少 6 個字元">
+      </div>
+      <div class="field hidden" id="authPass2Wrap">
+        <label for="authPass2">確認密碼</label>
+        <input id="authPass2" type="password" autocomplete="new-password" placeholder="再輸入一次密碼">
+      </div>
+      <div class="auth-err" id="authErr"></div>
+      <button type="submit" class="btn btn-primary btn-block" id="authSubmit">登入</button>
+    </form>
+  </div>
+
+  <!-- App -->
+  <div id="appView" class="container hidden">
+    <header class="app-header">
+      <div class="brand"><div class="brand-mark" aria-hidden="true">◉</div><div>
+        <h1>Mini Album</h1><span id="userLabel">-</span>
+      </div></div>
+      <nav class="main-nav" aria-label="瀏覽方式">
+        <button class="nav-btn active" data-view="photos" type="button">照片</button>
+        <button class="nav-btn" data-view="albums" type="button">相簿</button>
+        <button class="nav-btn" data-view="collections" type="button">相簿集</button>
+        <button class="nav-btn" data-view="map" type="button">地圖</button>
+      </nav>
+      <div class="header-right">
+        <button id="openUpload" class="btn btn-primary" type="button">＋ 上傳</button>
+        <button id="syncDevicesBtn" class="btn btn-ghost btn-sm" type="button">手機同步</button>
+        <button id="adminBtn" class="btn btn-ghost btn-sm hidden" type="button">管理</button>
+        <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">登出</button>
+      </div>
+    </header>
+
+    <div class="stats-bar">
+      <div class="stat-pill"><strong id="statCount">0</strong> 項</div>
+      <div class="stat-pill">原檔 <strong id="statOrig">0 B</strong></div>
+      <div class="stat-pill">已用 <strong id="statComp">0 B</strong></div>
+      <div class="stat-pill saved">節省 <strong id="statSaved">0%</strong></div>
+    </div>
+
+    <div id="uploadPanel" class="modal-bg hidden" role="dialog" aria-modal="true" aria-label="上傳照片">
+      <div class="modal">
+        <div class="modal-head"><h2>上傳照片與影片</h2><button id="closeUpload" class="btn btn-ghost" type="button">關閉</button></div>
+        <div class="upload-zone" id="uploadZone" role="button" tabindex="0">
+          <div class="upload-title">選擇原始檔案／ZIP，或拖曳至此</div>
+          <p>Android 建議從檔案管理員的 DCIM 選取；若 Chrome 仍遮蔽 GPS，請上傳含原始照片的 ZIP。解壓與縮圖均在瀏覽器進行。</p>
+          <div class="upload-picker-actions" onclick="event.stopPropagation()">
+            <button type="button" class="btn btn-primary" id="pickOriginal">選擇原始檔／ZIP</button>
+            <button type="button" class="btn btn-ghost" id="pickGallery">從相簿選取</button>
+            <button type="button" class="btn btn-ghost" id="inspectGps">檢查照片 GPS</button>
+          </div><div id="gpsInspectStatus" class="gps-inspect-status" role="status" aria-live="polite"></div>
+          <div class="upload-opts" onclick="event.stopPropagation()">
+            <label><input type="checkbox" id="optCompressVideo" checked> 高位元率影片自動壓縮</label>
+            <label title="重新選取原始照片時，僅補上既有檔案缺少的 GPS"><input type="checkbox" id="optRepairGps"> 重複照片補登缺失 GPS</label>
+          </div>
+          <input type="file" id="fileInput" multiple hidden>
+          <input type="file" id="galleryInput" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv,.mov,.m4v,.avi,.3gp" hidden>
+          <input type="file" id="gpsInspectInput" hidden>
+        </div>
+      </div>
+    </div>
+
+    <div class="upload-progress hidden" id="uploadProgress">
+      <div class="progress-head">
+        <span id="progLabel">準備上傳...</span>
+        <span id="progCount">0 / 0</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="progFill"></div></div>
+      <div class="upload-log" id="uploadLog"></div>
+    </div>
+
+    <div class="view-heading">
+      <div><div class="breadcrumbs hidden" id="breadcrumbs"><button id="backView" class="text-btn" type="button">返回</button><span> / </span></div><h2 id="viewTitle">所有照片</h2><p id="viewSubtitle"></p></div>
+      <div class="view-actions" id="viewActions"></div>
+    </div>
+    <div id="statusMessage" class="status-message hidden" role="status" aria-live="polite"></div>
+
+    <section id="photoView">
+      <div class="gallery-tools">
+        <select id="monthFilter" aria-label="拍攝月份"><option value="">所有月份</option></select>
+        <form id="searchForm" class="search-form"><input id="searchInput" placeholder="搜尋檔名或備註" maxlength="120" aria-label="搜尋檔名或備註"><button class="btn btn-ghost" type="submit">搜尋</button></form>
+        <button id="selectToggle" class="btn btn-ghost" type="button">多選</button>
+      </div>
+      <div id="selectionBar" class="selection-bar hidden">
+        <strong id="selectionCount">已選 0 項</strong>
+        <button id="selectPage" class="btn btn-ghost btn-sm" type="button">選取已載入</button>
+        <button id="clearSelection" class="btn btn-ghost btn-sm" type="button">清除選取</button>
+        <button id="addToAlbum" class="btn btn-primary btn-sm" type="button">加入相簿</button>
+        <button id="removeFromAlbum" class="btn btn-danger btn-sm hidden" type="button">移出相簿</button>
+        <button id="cancelSelection" class="btn btn-ghost btn-sm" type="button">完成</button>
+      </div>
+      <div class="sticky-date hidden" id="stickyDate">
+        <span id="stickyDateText">-</span>
+        <small id="stickyDateHint">拖曳右側滑桿快速跳轉</small>
+      </div>
+      <div id="timeline"></div>
+      <div class="more-wrap hidden" id="moreWrap"><span id="pageInfo"></span><button class="btn btn-ghost" id="loadMore" type="button">載入更多照片</button></div>
+    </section>
+    <section id="libraryView" class="hidden"><div id="libraryGrid" class="library-grid"></div></section>
+    <section id="mapView" class="hidden">
+      <div class="map-tools"><select id="mapFilter" aria-label="地圖篩選"><option value="">全部照片</option></select>
+        <span id="mapStats"></span><button id="fitMap" class="btn btn-ghost btn-sm" type="button">顯示全部地點</button><button id="rescanAllGps" class="btn btn-ghost btn-sm" type="button">補登既有 GPS</button>
+        <label class="map-toggle"><input type="checkbox" id="mapTiles" checked> 顯示網路底圖</label>
+      </div>
+      <div class="map-layout">
+        <div class="map-area"><div id="photoMap" aria-label="照片位置地圖"></div><div id="tileNotice" class="map-notice hidden">底圖暫時無法載入，照片群組仍可操作。</div></div>
+        <aside class="map-sidebar"><div class="map-sidebar-head"><h3 id="groupTitle">照片群組</h3><button id="zoomGroup" class="btn btn-ghost btn-sm hidden" type="button">放大群組</button></div><p id="groupSummary" class="map-privacy"></p><div id="groupGrid"><div class="empty">點選地圖上的數字群組查看照片。</div></div></aside>
+      </div>
+      <p class="map-privacy">使用 EXIF 或手動設定的位置。底圖由 OpenStreetMap 提供，啟用時瀏覽器會向其伺服器請求目前地圖區域。</p>
+    </section>
+  </div>
+
+  <div id="organizeModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="organizeTitle">
+    <form class="modal organize-modal" id="organizeForm">
+      <div class="modal-head"><h2 id="organizeTitle"></h2><button id="organizeClose" class="btn btn-ghost" type="button">關閉</button></div>
+      <div class="field" id="organizeNameWrap"><label for="organizeName">名稱</label><input id="organizeName" maxlength="120" placeholder="例如：旅行回憶"></div>
+      <div id="organizeOptions"></div>
+      <div class="auth-err" id="organizeError" role="status"></div>
+      <button type="submit" class="btn btn-primary btn-block" id="organizeSave">儲存</button>
+    </form>
+  </div>
+
+  <!-- Right Timeline Scrubber (Google Photos style) -->
+  <div id="scrubber" class="scrubber hidden">
+    <div class="scrubber-track" id="scrubberTrack">
+      <div class="scrubber-thumb" id="scrubberThumb" style="top:0%"></div>
+    </div>
+  </div>
+  <div id="scrubberBubble" class="scrubber-bubble hidden"></div>
+
+  <div id="syncDevicesModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="syncDevicesTitle">
+    <div class="modal">
+      <div class="modal-head"><h2 id="syncDevicesTitle">手機同步裝置</h2><button id="syncDevicesClose" class="btn btn-ghost btn-sm" type="button">關閉</button></div>
+      <p class="sync-hint">建立裝置授權碼，貼入 Mini Album Sync APK。授權僅限檢查重複照片及上傳，無法瀏覽、刪除或管理相簿。</p>
+      <form id="syncDeviceForm">
+        <div class="field"><label for="syncDeviceName">裝置名稱</label><input id="syncDeviceName" required maxlength="120" placeholder="例如：我的手機"></div>
+        <button class="btn btn-primary btn-block" id="syncDeviceCreate" type="submit">產生授權碼</button>
+      </form>
+      <div id="syncTokenWrap" class="hidden sync-token">
+        <label for="syncToken">授權碼（只顯示這一次）</label>
+        <input id="syncToken" readonly autocomplete="off" spellcheck="false">
+        <button class="btn btn-ghost" id="syncTokenCopy" type="button">複製授權碼</button>
+        <p class="sync-hint">請勿轉傳此授權碼。若遺失，撤銷裝置後重新建立。</p>
+      </div>
+      <div id="syncDeviceList" class="sync-device-list"></div>
+      <div id="syncDeviceError" class="auth-err" role="status"></div>
+    </div>
+  </div>
+
+  <!-- Admin Modal -->
+  <div id="adminModal" class="modal-bg hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>使用者管理（獨立存檔空間）</h2>
+        <button id="adminClose" class="btn btn-ghost btn-sm" type="button">關閉</button>
+      </div>
+      <table class="user-table">
+        <thead><tr><th>帳號</th><th>角色</th><th>檔案數</th><th>已用空間</th><th></th></tr></thead>
+        <tbody id="adminUserBody"></tbody>
+      </table>
+      <form id="addUserForm" class="add-user-row">
+        <div class="field" style="margin:0"><label>新帳號</label><input id="newUser" type="text" required minlength="3" maxlength="32"></div>
+        <div class="field" style="margin:0"><label>密碼</label><input id="newPass" type="password" required minlength="6"></div>
+        <div class="field" style="margin:0"><label>角色</label>
+          <select id="newRole"><option value="user">一般使用者</option><option value="admin">管理者</option></select>
+        </div>
+        <button type="submit" class="btn btn-primary" style="height:39px">新增</button>
+      </form>
+      <div class="auth-err" id="adminErr" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div class="lightbox hidden" id="lightbox">
+    <div class="lb-main">
+      <button class="lb-details-toggle" id="lbDetailsToggle" type="button" aria-controls="lbSide" aria-expanded="false">詳細</button>
+      <button class="lb-close" id="lbClose" aria-label="關閉照片">×</button>
+      <button class="lb-nav lb-prev" id="lbPrev">‹</button>
+      <img id="lbImg" class="hidden" src="" alt="">
+      <video id="lbVideo" class="hidden" controls playsinline></video>
+      <button class="lb-nav lb-next" id="lbNext">›</button>
+    </div>
+    <aside class="lb-side" id="lbSide">
+      <div class="lb-side-heading"><h3 id="lbFilename">-</h3><button id="lbDetailsClose" class="btn btn-ghost btn-sm" type="button">關閉詳細</button></div>
+      <div class="note-editor">
+        <label for="photoNote">照片備註</label>
+        <textarea id="photoNote" rows="4" maxlength="4000" placeholder="記錄這張照片背後的故事…" disabled></textarea>
+        <div class="note-actions"><span id="noteStatus" role="status"></span><button id="saveNote" class="btn btn-primary btn-sm" type="button" disabled>儲存備註</button></div>
+      </div>
+      <button id="lbAddAlbum" class="btn btn-ghost" type="button">＋ 加入相簿</button>
+      <details id="locationDetails" class="location-editor"><summary>設定拍攝位置</summary>
+        <div class="location-fields">
+          <div class="field"><label for="photoLat">緯度</label><input id="photoLat" type="number" step="any" min="-90" max="90" placeholder="24.1477"></div>
+          <div class="field"><label for="photoLon">經度</label><input id="photoLon" type="number" step="any" min="-180" max="180" placeholder="120.6736"></div>
+        </div>
+        <div class="note-actions"><button id="clearLocation" class="btn btn-ghost btn-sm" type="button">移除位置</button><button id="saveLocation" class="btn btn-primary btn-sm" type="button">儲存位置</button></div>
+        <div class="gps-repair-tools">
+          <button id="rescanPhotoGps" type="button" class="btn btn-ghost btn-sm">重讀 NAS 檔案 GPS</button>
+          <button id="supplementPhotoGps" type="button" class="btn btn-ghost btn-sm">從原始檔／ZIP 補登</button>
+          <input id="supplementGpsInput" type="file" hidden>
+        </div>
+        <small id="locationStatus" role="status"></small>
+      </details>
+      <details class="metadata-details" id="photoMetaDetails"><summary>檔案與拍攝資訊</summary><div class="meta-list" id="lbMeta"></div></details>
+      <div class="lb-actions">
+        <a id="lbDownload" class="btn btn-primary" href="#" download>下載</a>
+        <button id="lbDelete" class="btn btn-danger" type="button">刪除</button>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // ====== 瀏覽器端壓縮參數 ======
+    const API = 'api.php';
+    const IMG_MAX_LONG = 2048;
+    const IMG_QUALITY = 0.82;
+    const IMG_SKIP_BPP = 0.80;
+    const THUMB_MAX_LONG = 420;
+    const THUMB_QUALITY = 0.76;
+    const PREVIEW_MAX_LONG = 256; // 首頁專用輕量預覽
+    const PREVIEW_JPEG_QUALITY = 0.66;
+    const VIDEO_MAX_LONG = 1280;
+    const VIDEO_SKIP_MBPS = 2.5; // 低於 2.5 Mbps 且長邊 <= 1280 直接留原片
+
+    let isSetupMode = false, me = null, flatList = [], currentIndex = -1;
+    let daySections = []; // [{ day, ym, el }]
+
+    const statusLabel = {
+      compressed: '瀏覽器已壓縮',
+      skipped_low_bpp: '低 bpp 直接保留原圖',
+      kept_original_smaller: '壓縮較大，保留原檔',
+      video_compressed_web: '瀏覽器已壓縮影片',
+      video_skipped_bitrate: '低碼率保留原片',
+      video_kept_original: '保留原始影片',
+      video_unsupported_codec: '保留原片（瀏覽器不支援壓縮格式）',
+    };
+
+    const fmtBytes = (b) => {
+      if (!b || b <= 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+      return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    };
+    const fmtDuration = (s) => {
+      if (s === null || s === undefined) return '';
+      const sec = Math.round(s);
+      return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    };
+    const fmtDayLabel = (yd) => {
+      const [y, m, d] = yd.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      const wk = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'][dt.getDay()];
+      return `${y} 年 ${m} 月 ${d} 日 ${wk}`;
+    };
+    const fmtMonthLabel = (ym) => {
+      const [y, m] = ym.split('-').map(Number);
+      return `${y} 年 ${m} 月`;
+    };
+
+    async function sha256Hex(file) {
+      if (!window.crypto || !window.crypto.subtle) return null;
+      const buf = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // ====== 純 JS JPEG APP1 (EXIF) 抽取、Orientation 重設與回寫 ======
+    function extractExifApp1(u8) {
+      if (u8.length < 4 || u8[0] !== 0xFF || u8[1] !== 0xD8) return null;
+      let pos = 2;
+      while (pos + 4 <= u8.length) {
+        if (u8[pos] !== 0xFF) break;
+        while (pos < u8.length && u8[pos] === 0xFF) pos++;
+        const marker = u8[pos++];
+        if (marker === 0xDA || marker === 0xD9) break;
+        if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (pos + 2 > u8.length) break;
+        const segLen = (u8[pos] << 8) | u8[pos + 1];
+        if (segLen < 2 || pos + segLen > u8.length) break;
+        if (marker === 0xE1 && segLen >= 8) {
+          const isExif = u8[pos+2]===0x45 && u8[pos+3]===0x78 && u8[pos+4]===0x69 && u8[pos+5]===0x66 && u8[pos+6]===0 && u8[pos+7]===0;
+          if (isExif) {
+            const seg = new Uint8Array(segLen + 2);
+            seg[0] = 0xFF; seg[1] = 0xE1;
+            seg.set(u8.subarray(pos, pos + segLen), 2);
+            return seg;
+          }
+        }
+        pos += segLen;
+      }
+      return null;
+    }
+
+    function resetOrientationInApp1(app1) {
+      const copy = new Uint8Array(app1);
+      const tiff = 10;
+      if (copy.length < tiff + 8) return copy;
+      const le = (copy[tiff] === 0x49 && copy[tiff + 1] === 0x49);
+      const be = (copy[tiff] === 0x4D && copy[tiff + 1] === 0x4D);
+      if (!le && !be) return copy;
+      const dv = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
+      if (dv.getUint16(tiff + 2, le) !== 0x002A) return copy;
+      const ifd = tiff + dv.getUint32(tiff + 4, le);
+      if (ifd + 2 > copy.length) return copy;
+      const count = dv.getUint16(ifd, le);
+      for (let i = 0; i < count; i++) {
+        const off = ifd + 2 + i * 12;
+        if (off + 12 > copy.length) break;
+        if (dv.getUint16(off, le) === 0x0112 && dv.getUint16(off + 2, le) === 3) {
+          dv.setUint16(off + 8, 1, le);
+          break;
+        }
+      }
+      return copy;
+    }
+
+    function injectExifApp1(targetU8, app1) {
+      if (targetU8.length < 4 || targetU8[0] !== 0xFF || targetU8[1] !== 0xD8) return targetU8;
+      let ins = 2;
+      if (targetU8.length >= 6 && targetU8[2] === 0xFF && targetU8[3] === 0xE0) {
+        const app0Len = (targetU8[4] << 8) | targetU8[5];
+        if (app0Len >= 2 && 4 + app0Len <= targetU8.length) ins = 4 + app0Len;
+      }
+      const out = new Uint8Array(targetU8.length + app1.length);
+      out.set(targetU8.subarray(0, ins), 0);
+      out.set(app1, ins);
+      out.set(targetU8.subarray(ins), ins + app1.length);
+      return out;
+    }
+
+    function canvasToBlob(canvas, type, quality) {
+      return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+    }
+
+    // 從「壓縮前」來源讀取 EXIF TIFF。JPEG APP1、PNG eXIf、WebP EXIF 都支援。
+    function originalExifTiff(u8) {
+      const valid = bytes => {
+        if (!bytes) return null;
+        if (bytes.length>=6 && bytes[0]===69 && bytes[1]===120 && bytes[2]===105 && bytes[3]===102 && bytes[4]===0 && bytes[5]===0) bytes=bytes.subarray(6);
+        if (bytes.length<8) return null;
+        const le=bytes[0]===73&&bytes[1]===73, be=bytes[0]===77&&bytes[1]===77;
+        if (!le&&!be) return null;
+        return new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(2,le)===42?bytes:null;
+      };
+      if(u8[0]===255&&u8[1]===216) return valid(extractExifApp1(u8)?.subarray(10));
+      if(u8.length>=8 && u8[0]===137&&u8[1]===80&&u8[2]===78&&u8[3]===71&&u8[4]===13&&u8[5]===10&&u8[6]===26&&u8[7]===10) {
+        const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+        for(let p=8;p+12<=u8.length;) {
+          const n=dv.getUint32(p,false);if(n>u8.length-p-12)break;
+          const type=String.fromCharCode(...u8.subarray(p+4,p+8));
+          if(type==='eXIf')return valid(u8.subarray(p+8,p+8+n));
+          if(type==='IEND')break;p+=12+n;
+        }
+      }
+      if(u8.length>=12&&String.fromCharCode(...u8.subarray(0,4))==='RIFF'&&String.fromCharCode(...u8.subarray(8,12))==='WEBP'){
+        const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),end=Math.min(u8.length,8+dv.getUint32(4,true));
+        for(let p=12;p+8<=end;){
+          const type=String.fromCharCode(...u8.subarray(p,p+4)), n=dv.getUint32(p+4,true);
+          if(n>end-p-8)break;
+          if(type==='EXIF')return valid(u8.subarray(p+8,p+8+n));
+          p+=8+n+(n%2);
+        }
+      }
+      return null;
+    }
+    function readGpsFromTiff(tiff) {
+      if(!tiff||tiff.length<8)return null;
+      try{
+        const dv=new DataView(tiff.buffer,tiff.byteOffset,tiff.byteLength),le=tiff[0]===73;
+        const u16=o=>dv.getUint16(o,le),u32=o=>dv.getUint32(o,le);
+        const entries=offset=>{
+          if(offset<8||offset>tiff.length-2)return [];
+          const n=u16(offset);if(n>Math.floor((tiff.length-offset-2)/12))return [];
+          const list=[];for(let i=0;i<n;i++)list.push(offset+2+12*i);return list;
+        };
+        const ifd0=entries(u32(4));
+        const gpsPtr=ifd0.find(p=>u16(p)===0x8825&&u16(p+2)===4&&u32(p+4)===1);
+        if(gpsPtr===undefined)return null;
+        const gps=entries(u32(gpsPtr+8));
+        const tag=id=>gps.find(p=>u16(p)===id);
+        const ref=p=>{
+          if(p===undefined||u16(p+2)!==2)return '';
+          const n=u32(p+4);if(n<1||n>8)return '';
+          const off=n<=4?p+8:u32(p+8);if(off>tiff.length-n)return '';
+          return String.fromCharCode(tiff[off]).toUpperCase();
+        };
+        const coord=(p,r,max,positive,negative)=>{
+          if(p===undefined||u16(p+2)!==5||u32(p+4)!==3||![positive,negative].includes(r))return null;
+          const o=u32(p+8);if(o>tiff.length-24)return null;
+          const values=[];
+          for(let i=0;i<3;i++){const den=u32(o+i*8+4);if(!den)return null;values.push(u32(o+i*8)/den);}
+          if(values[1]>60||values[2]>60)return null;
+          const dec=values[0]+values[1]/60+values[2]/3600;if(!Number.isFinite(dec)||dec>max)return null;
+          return Math.round(dec*(r===negative?-1:1)*1e6)/1e6;
+        };
+        const lat=coord(tag(2),ref(tag(1)),90,'N','S'),lon=coord(tag(4),ref(tag(3)),180,'E','W');
+        return lat===null||lon===null?null:{lat,lon};
+      }catch(_){return null;}
+    }
+    function tiffToExifApp1(tiff) {
+      if(!tiff||tiff.length>65527)return null;
+      const out=new Uint8Array(tiff.length+10),len=tiff.length+8;
+      out.set([255,225,(len>>8)&255,len&255,69,120,105,102,0,0]);
+      out.set(tiff,10);return out;
+    }
+
+    // 回報來源檔中的 GPS 狀態；全零座標常見於 Android 隱私遮蔽，不自動當作真實拍攝地點。
+    function gpsIfdPresent(tiff) {
+      if(!tiff||tiff.length<8)return false;
+      try{
+        const dv=new DataView(tiff.buffer,tiff.byteOffset,tiff.byteLength),le=tiff[0]===73;
+        const p=dv.getUint32(4,le);if(p<8||p>tiff.length-2)return false;
+        const n=dv.getUint16(p,le);if(n>Math.floor((tiff.length-p-2)/12))return false;
+        for(let i=0;i<n;i++)if(dv.getUint16(p+2+i*12,le)===0x8825)return true;
+      }catch(_){}
+      return false;
+    }
+    function gpsXmpCoord(v,max,pos,neg){
+      if(typeof v!=='string')return null;
+      let s=v.trim().toUpperCase(),sign=1;
+      const ref=s.slice(-1);
+      if(ref===pos||ref===neg){sign=ref===neg?-1:1;s=s.slice(0,-1).trim();}
+      else if(/[A-Z]$/.test(s))return null;
+      if(!/^[+-]?\d+(?:\.\d+)?(?:\s*[, ]\s*\d+(?:\.\d+)?){0,2}$/.test(s))return null;
+      const parts=s.split(/[ ,]+/).map(Number);
+      if(parts.some(n=>!Number.isFinite(n))||parts.slice(1).some(n=>n<0||n>60))return null;
+      if(parts[0]<0){if(ref===pos||ref===neg)return null;sign=-1;}
+      const value=Math.abs(parts[0])+(parts[1]||0)/60+(parts[2]||0)/3600;
+      return value<=max?Math.round(value*sign*1e6)/1e6:null;
+    }
+    function gpsFromXmp(bytes){
+      if(!bytes||bytes.length>2*1024*1024)return null;
+      const x=new TextDecoder().decode(bytes);
+      const get=name=>{
+        const attr=new RegExp('(?:^|\\s)(?:[\\w.-]+:)?'+name+'\\s*=\\s*["\\\']([^"\\\']+)["\\\']','i').exec(x);
+        if(attr)return attr[1];
+        const el=new RegExp('<(?:[\\w.-]+:)?'+name+'(?:\\s[^>]*)?>([^<]+)</(?:[\\w.-]+:)?'+name+'>','i').exec(x);
+        return el?.[1]??null;
+      };
+      const lat=gpsXmpCoord(get('GPSLatitude'),90,'N','S'),lon=gpsXmpCoord(get('GPSLongitude'),180,'E','W');
+      return lat===null||lon===null?null:{lat,lon};
+    }
+    function scanOriginalGps(u8){
+      let invalid=false,zero=false;
+      const candidates=[],xmp=[];
+      const normalize=b=>{
+        if(!b)return null;if(b.length>=6&&b[0]===69&&b[1]===120&&b[2]===105&&b[3]===102&&b[4]===0&&b[5]===0)b=b.subarray(6);
+        if(b.length<8)return null;
+        const le=b[0]===73&&b[1]===73,be=b[0]===77&&b[1]===77;
+        return (le||be)&&new DataView(b.buffer,b.byteOffset,b.byteLength).getUint16(2,le)===42?b:null;
+      };
+      const add=b=>{const t=normalize(b);if(t)candidates.push(t);};
+      try{
+        // JPEG 可能有多個 APP1：不能只讀到第一個相機 EXIF 就停止。
+        if(u8[0]===255&&u8[1]===216){
+          for(let p=2;p+4<=u8.length;){
+            if(u8[p++]!==255)break;while(p<u8.length&&u8[p]===255)p++;
+            const marker=u8[p++];if(marker===218||marker===217)break;
+            if(marker===1||(marker>=208&&marker<=215))continue;
+            if(p+2>u8.length)break;const n=(u8[p]<<8)|u8[p+1];if(n<2||n>u8.length-p)break;
+            if(marker===225){const seg=u8.subarray(p+2,p+n);if(seg[0]===69&&seg[1]===120&&seg[2]===105&&seg[3]===102)add(seg);
+              else if(seg.length>29&&new TextDecoder().decode(seg.subarray(0,29))==='http://ns.adobe.com/xap/1.0/\u0000')xmp.push(seg.subarray(29));}
+            p+=n;
+          }
+        } else if(u8.length>=12&&String.fromCharCode(...u8.subarray(0,4))==='RIFF'&&String.fromCharCode(...u8.subarray(8,12))==='WEBP'){
+          const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),end=Math.min(u8.length,8+dv.getUint32(4,true));
+          for(let p=12;p+8<=end;){const n=dv.getUint32(p+4,true);if(n>end-p-8)break;const type=String.fromCharCode(...u8.subarray(p,p+4));
+            if(type==='EXIF')add(u8.subarray(p+8,p+8+n));else if(type==='XMP '&&n<=2*1024*1024)xmp.push(u8.subarray(p+8,p+8+n));p+=8+n+(n%2);}
+        }else{const t=originalExifTiff(u8);if(t)candidates.push(t);}
+        for(const t of candidates){
+          const g=readGpsFromTiff(t);
+          if(g){if(g.lat===0&&g.lon===0){zero=true;continue;}return {gps:g,status:'exif'};}
+          if(gpsIfdPresent(t))invalid=true;
+        }
+        for(const x of xmp){const g=gpsFromXmp(x);if(g){if(g.lat===0&&g.lon===0){zero=true;continue;}return {gps:g,status:'xmp'};}}
+        return {gps:null,status:zero?'zero':invalid?'invalid':'missing'};
+      }catch(_){return {gps:null,status:'unreadable'};}
+    }
+    async function inspectFileGps(file){
+      try{if(file.size>100*1024*1024)return {gps:null,status:'unreadable'};return scanOriginalGps(new Uint8Array(await file.arrayBuffer()));}
+      catch(_){return {gps:null,status:'unreadable'};}
+    }
+    function gpsInputLabel(status){
+      return {exif:'原始檔 EXIF 已讀出 GPS',xmp:'原始檔 XMP 已讀出 GPS',zero:'GPS 全零（可能遭 Android 遮蔽）',invalid:'GPS 標記不完整或無效',missing:'選取的檔案內未找到 GPS',unreadable:'無法讀取來源 GPS'}[status]||'來源 GPS 未確認';
+    }
+
+    // ====== 瀏覽器端處理圖片 ======
+    async function processImageClient(file) {
+      const isJpeg = /image\/jpeg/i.test(file.type) || /\.jpe?g$/i.test(file.name);
+      const rawBuf = await file.arrayBuffer();
+      const rawU8 = new Uint8Array(rawBuf);
+      const tiff = originalExifTiff(rawU8);
+      // GPS 不依賴壓縮檔的 APP1；獨立送入資料庫作為備援。
+      const gpsInfo = scanOriginalGps(rawU8); const gps = gpsInfo.gps;
+      let exifApp1 = isJpeg ? extractExifApp1(rawU8) : tiffToExifApp1(tiff);
+
+      // createImageBitmap 在現代瀏覽器會自動套用 EXIF Orientation 轉正
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const w = bmp.width, h = bmp.height;
+      const long = Math.max(w, h);
+      const bpp = Number(((file.size * 8) / Math.max(1, w * h)).toFixed(3));
+
+      // 產生縮圖 (420px)
+      const ts = Math.min(1, THUMB_MAX_LONG / long);
+      const tCanvas = document.createElement('canvas');
+      tCanvas.width = Math.max(1, Math.round(w * ts));
+      tCanvas.height = Math.max(1, Math.round(h * ts));
+      const tCtx = tCanvas.getContext('2d');
+      tCtx.fillStyle = '#fff';
+      tCtx.fillRect(0, 0, tCanvas.width, tCanvas.height);
+      tCtx.drawImage(bmp, 0, 0, tCanvas.width, tCanvas.height);
+      const thumbBlob = await canvasToBlob(tCanvas, 'image/jpeg', THUMB_QUALITY);
+
+      // 判斷 1：低 bpp 且尺寸不大 → 直接傳原圖
+      if (isJpeg && long <= IMG_MAX_LONG && bpp < IMG_SKIP_BPP) {
+        bmp.close();
+        return {
+          fileToUpload: file,
+          thumbBlob, gps, gpsInfo,
+          status: 'skipped_low_bpp',
+          bpp,
+          exifPreserved: exifApp1 ? 1 : 0,
+          width: w, height: h,
+        };
+      }
+
+      // 縮放壓縮主圖
+      const sc = Math.min(1, IMG_MAX_LONG / long);
+      const cw = Math.max(1, Math.round(w * sc));
+      const ch = Math.max(1, Math.round(h * sc));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(bmp, 0, 0, cw, ch);
+      bmp.close();
+
+      let blob = await canvasToBlob(canvas, 'image/jpeg', IMG_QUALITY);
+      let exifPreserved = 0;
+
+      if (exifApp1) {
+        const patched = resetOrientationInApp1(exifApp1);
+        const compU8 = new Uint8Array(await blob.arrayBuffer());
+        const merged = injectExifApp1(compU8, patched);
+        blob = new Blob([merged], { type: 'image/jpeg' });
+        exifPreserved = 1;
+      }
+
+      // 判斷 2（防變大保險）：若壓縮後 >= 原圖 且 長邊 <= MAX → 回退原圖
+      if (isJpeg && long <= IMG_MAX_LONG && blob.size >= file.size) {
+        return {
+          fileToUpload: file,
+          thumbBlob, gps, gpsInfo,
+          status: 'kept_original_smaller',
+          bpp,
+          exifPreserved: exifApp1 ? 1 : 0,
+          width: w, height: h,
+        };
+      }
+
+      const outName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+      return {
+        fileToUpload: new File([blob], outName, { type: 'image/jpeg' }),
+        thumbBlob, gps, gpsInfo,
+        status: 'compressed',
+        bpp,
+        exifPreserved,
+        width: cw, height: ch,
+      };
+    }
+
+    // ====== 瀏覽器端處理影片（取封面縮圖 + 碼率判斷 + 可選 MediaRecorder 壓縮）======
+    function loadVideoEl(url) {
+      return new Promise((resolve, reject) => {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        v.onloadedmetadata = () => resolve(v);
+        v.onerror = () => reject(new Error('無法讀取影片'));
+        v.src = url;
+      });
+    }
+
+    async function captureVideoPoster(v) {
+      const seekTime = v.duration && v.duration > 1.2 ? 0.8 : 0.05;
+      await new Promise(resolve => {
+        const onSeek = () => { v.removeEventListener('seeked', onSeek); resolve(); };
+        v.addEventListener('seeked', onSeek);
+        v.currentTime = Math.min(seekTime, Math.max(0, (v.duration || 0) - 0.05));
+      });
+      const w = v.videoWidth || 640, h = v.videoHeight || 360;
+      const sc = Math.min(1, THUMB_MAX_LONG / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * sc));
+      c.height = Math.max(1, Math.round(h * sc));
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      return canvasToBlob(c, 'image/jpeg', THUMB_QUALITY);
+    }
+
+    async function compressVideoClient(v, targetW, targetH, onProgress) {
+      const mimeCandidates = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      const mime = mimeCandidates.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+      if (!mime) return null;
+
+      const c = document.createElement('canvas');
+      c.width = targetW;
+      c.height = targetH;
+      const ctx = c.getContext('2d');
+      const stream = c.captureStream(30);
+
+      // 嘗試合併音軌
+      if (v.captureStream) {
+        const vStream = v.captureStream();
+        vStream.getAudioTracks().forEach(t => stream.addTrack(t));
+      }
+
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 });
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+
+      v.currentTime = 0;
+      v.muted = true;
+
+      return new Promise((resolve) => {
+        let rafId = null;
+        const draw = () => {
+          if (v.paused || v.ended) return;
+          ctx.drawImage(v, 0, 0, targetW, targetH);
+          if (v.duration) onProgress(Math.min(99, Math.round((v.currentTime / v.duration) * 100)));
+          rafId = requestAnimationFrame(draw);
+        };
+        rec.onstop = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+          resolve({ blob: new Blob(chunks, { type: mime.split(';')[0] }), ext });
+        };
+        v.onended = () => { if (rec.state !== 'inactive') rec.stop(); };
+        rec.start(250);
+        v.play().then(draw).catch(() => { if (rec.state !== 'inactive') rec.stop(); resolve(null); });
+      });
+    }
+
+    async function processVideoClient(file, allowCompress, onStatus) {
+      const objUrl = URL.createObjectURL(file);
+      let v;
+      try {
+        v = await loadVideoEl(objUrl);
+      } catch (_) {
+        URL.revokeObjectURL(objUrl);
+        return { fileToUpload: file, thumbBlob: null, status: 'video_kept_original', width: 0, height: 0, duration: null };
+      }
+
+      const w = v.videoWidth || 0, h = v.videoHeight || 0;
+      const duration = Number.isFinite(v.duration) ? Number(v.duration.toFixed(2)) : null;
+      const bitrateMbps = (duration && duration > 0) ? (file.size * 8) / duration / 1_000_000 : null;
+      const long = Math.max(w, h);
+
+      let thumbBlob = null;
+      try { thumbBlob = await captureVideoPoster(v); } catch (_) {}
+
+      // 品質/碼率判斷：低於 2.5 Mbps 且解析度 <= 1280 → 直接留原片
+      if (!allowCompress || !window.MediaRecorder || (bitrateMbps !== null && bitrateMbps <= VIDEO_SKIP_MBPS && long <= VIDEO_MAX_LONG)) {
+        URL.revokeObjectURL(objUrl);
+        return {
+          fileToUpload: file, thumbBlob,
+          status: (bitrateMbps !== null && bitrateMbps <= VIDEO_SKIP_MBPS && long <= VIDEO_MAX_LONG) ? 'video_skipped_bitrate' : 'video_kept_original',
+          width: w, height: h, duration, bitrateMbps,
+        };
+      }
+
+      // 計算目標偶數尺寸
+      const sc = Math.min(1, VIDEO_MAX_LONG / Math.max(1, long));
+      const tw = Math.max(2, Math.floor((w * sc) / 2) * 2);
+      const th = Math.max(2, Math.floor((h * sc) / 2) * 2);
+
+      onStatus(`壓縮影片中（${bitrateMbps ? bitrateMbps.toFixed(1) + ' Mbps' : '高位元率'}）... 0%`);
+      const res = await compressVideoClient(v, tw, th, (p) => onStatus(`壓縮影片中... ${p}%`));
+      URL.revokeObjectURL(objUrl);
+
+      if (!res || !res.blob || res.blob.size >= file.size) {
+        return {
+          fileToUpload: file, thumbBlob,
+          status: res ? 'kept_original_smaller' : 'video_unsupported_codec',
+          width: w, height: h, duration, bitrateMbps,
+        };
+      }
+
+      const outName = file.name.replace(/\.[^.]+$/, '') + '.' + res.ext;
+      return {
+        fileToUpload: new File([res.blob], outName, { type: res.blob.type }),
+        thumbBlob,
+        status: 'video_compressed_web',
+        width: tw, height: th, duration, bitrateMbps,
+      };
+    }
+
+    // ====== Auth ======
+    async function boot() {
+      const res = await fetch(`${API}?action=auth_status`);
+      const data = await res.json();
+      if (!data.ok) {
+        document.getElementById('authView').classList.remove('hidden');
+        document.getElementById('authErr').textContent = data.error || '無法連線後端';
+        return;
+      }
+      if (data.setup_required) {
+        isSetupMode = true;
+        document.getElementById('authView').classList.remove('hidden');
+        document.getElementById('appView').classList.add('hidden');
+        document.getElementById('scrubber').classList.add('hidden');
+        document.getElementById('authTitle').textContent = '初次設定管理者帳號';
+        document.getElementById('authDesc').textContent = '請建立第一組管理者帳號與密碼。';
+        document.getElementById('authPass2Wrap').classList.remove('hidden');
+        document.getElementById('authSubmit').textContent = '建立並進入相簿';
+      } else if (!data.logged_in) {
+        isSetupMode = false;
+        document.getElementById('authView').classList.remove('hidden');
+        document.getElementById('appView').classList.add('hidden');
+        document.getElementById('scrubber').classList.add('hidden');
+        document.getElementById('authTitle').textContent = 'Mini Album';
+        document.getElementById('authDesc').textContent = '請登入檢視你的獨立相簿空間。';
+        document.getElementById('authPass2Wrap').classList.add('hidden');
+        document.getElementById('authSubmit').textContent = '登入';
+      } else {
+        me = data.user;
+        document.getElementById('authView').classList.add('hidden');
+        document.getElementById('appView').classList.remove('hidden');
+        document.getElementById('userLabel').textContent = `${me.username}（${me.role === 'admin' ? '管理者' : '使用者'}）`;
+        document.getElementById('adminBtn').classList.toggle('hidden', me.role !== 'admin');
+        await loadTimeline();
+      }
+    }
+
+    document.getElementById('authForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('authErr'); err.textContent = '';
+      const username = document.getElementById('authUser').value.trim();
+      const password = document.getElementById('authPass').value;
+      if (isSetupMode && password !== document.getElementById('authPass2').value) {
+        err.textContent = '兩次輸入的密碼不一致。'; return;
+      }
+      const res = await fetch(`${API}?action=${isSetupMode ? 'setup' : 'login'}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!data.ok) { err.textContent = data.error || '失敗'; return; }
+      document.getElementById('authPass').value = '';
+      document.getElementById('authPass2').value = '';
+      await boot();
+    };
+    document.getElementById('logoutBtn').onclick = async () => {
+      await fetch(`${API}?action=logout`, { method: 'POST' });
+      me = null; resetAlbumApp(); await boot();
+    };
+
+    // ====== Admin ======
+    async function loadAdminUsers() {
+      const res = await fetch(`${API}?action=admin_users`);
+      const data = await res.json();
+      if (!data.ok) return;
+      const tbody = document.getElementById('adminUserBody'); tbody.innerHTML = '';
+      for (const u of data.users) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td></td><td></td><td></td><td></td><td></td>`;
+        tr.children[0].textContent = u.username;
+        tr.children[1].textContent = u.role === 'admin' ? '管理者' : '使用者';
+        tr.children[2].textContent = u.asset_count;
+        tr.children[3].textContent = fmtBytes(u.used_bytes);
+        if (u.id !== me.id) {
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-danger btn-sm'; btn.textContent = '刪除';
+          btn.onclick = async () => {
+            if (!confirm(`確定刪除帳號「${u.username}」及其所有檔案嗎？`)) return;
+            await fetch(`${API}?action=admin_delete_user&id=${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+            await loadAdminUsers();
+          };
+          tr.children[4].appendChild(btn);
+        }
+        tbody.appendChild(tr);
+      }
+    }
+    document.getElementById('adminBtn').onclick = async () => {
+      document.getElementById('adminErr').textContent = '';
+      document.getElementById('adminModal').classList.remove('hidden');
+      await loadAdminUsers();
+    };
+    document.getElementById('adminClose').onclick = () => document.getElementById('adminModal').classList.add('hidden');
+    document.getElementById('addUserForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('adminErr'); err.textContent = '';
+      const res = await fetch(`${API}?action=admin_create_user`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('newUser').value.trim(),
+          password: document.getElementById('newPass').value,
+          role: document.getElementById('newRole').value,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) { err.textContent = data.error || '新增失敗'; return; }
+      document.getElementById('newUser').value = '';
+      document.getElementById('newPass').value = '';
+      await loadAdminUsers();
+    };
+
+    // ====== Google Photos 式時間線與右側滑桿 ======
+    function buildScrubber(sections) {
+      const scrubber = document.getElementById('scrubber');
+      const track = document.getElementById('scrubberTrack');
+      track.querySelectorAll('.scrubber-tick').forEach(el => el.remove());
+      if (sections.length === 0) { scrubber.classList.add('hidden'); return; }
+      scrubber.classList.remove('hidden');
+
+      // 標記年份或月份刻度（最多顯示 8 個以免擁擠）
+      const seenYm = new Set();
+      const ymPositions = [];
+      sections.forEach((s, i) => {
+        if (!seenYm.has(s.ym)) {
+          seenYm.add(s.ym);
+          ymPositions.push({ ym: s.ym, pct: sections.length > 1 ? (i / (sections.length - 1)) * 100 : 0 });
+        }
+      });
+      const step = Math.max(1, Math.ceil(ymPositions.length / 8));
+      ymPositions.forEach((p, idx) => {
+        if (idx % step === 0 || idx === ymPositions.length - 1) {
+          const tick = document.createElement('div');
+          tick.className = 'scrubber-tick';
+          tick.style.top = `${p.pct}%`;
+          tick.textContent = p.ym.slice(2, 7);
+          track.appendChild(tick);
+        }
+      });
+    }
+
+    function updateStickyDate() {
+      if (daySections.length === 0) return;
+      let current = daySections[0];
+      for (const s of daySections) {
+        if (s.el.getBoundingClientRect().top <= 110) current = s;
+        else break;
+      }
+      const index = daySections.indexOf(current);
+      const pct = daySections.length > 1 ? index / (daySections.length - 1) * 100 : 0;
+      document.getElementById('scrubberThumb').style.top = `${pct}%`;
+      document.getElementById('stickyDateText').textContent = fmtMonthLabel(current.ym);
+    }
+
+    window.addEventListener('scroll', updateStickyDate, { passive: true });
+
+    // 拖曳右側滑桿快速跳轉日期
+    const scrubberEl = document.getElementById('scrubber');
+    const bubbleEl = document.getElementById('scrubberBubble');
+    let scrubbing = false;
+
+    function scrubToClientY(clientY) {
+      if (daySections.length === 0) return;
+      const rect = scrubberEl.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height)));
+      const idx = Math.min(daySections.length - 1, Math.round(ratio * (daySections.length - 1)));
+      const target = daySections[idx];
+      document.getElementById('scrubberThumb').style.top = `${ratio * 100}%`;
+      bubbleEl.style.top = `${Math.min(window.innerHeight - 36, Math.max(76, clientY))}px`;
+      bubbleEl.textContent = fmtDayLabel(target.day);
+      bubbleEl.classList.remove('hidden');
+      target.el.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+
+    scrubberEl.addEventListener('pointerdown', (e) => {
+      scrubbing = true;
+      scrubberEl.setPointerCapture(e.pointerId);
+      scrubToClientY(e.clientY);
+    });
+    scrubberEl.addEventListener('pointermove', (e) => {
+      if (scrubbing) scrubToClientY(e.clientY);
+    });
+    const endScrub = () => {
+      scrubbing = false;
+      bubbleEl.classList.add('hidden');
+    };
+    scrubberEl.addEventListener('pointerup', endScrub);
+    scrubberEl.addEventListener('pointercancel', endScrub);
+
+    // ====== 瀏覽器端批次判斷 + 壓縮 + 上傳 ======
+    async function handleFiles(fileList) {
+      const {items:files,errors:inputErrors} = await prepareUploadItems(fileList);
+      if(files.length===0 && inputErrors.length===0)return;
+      document.getElementById('uploadPanel').classList.add('hidden');
+
+      const allowVideoCompress = document.getElementById('optCompressVideo').checked;
+      const repairMissingGps = document.getElementById('optRepairGps').checked;
+      const prog = document.getElementById('uploadProgress');
+      const label = document.getElementById('progLabel');
+      const countEl = document.getElementById('progCount');
+      const fill = document.getElementById('progFill');
+      const log = document.getElementById('uploadLog');
+
+      prog.classList.remove('hidden');
+      log.innerHTML = '';
+      fill.style.width = '0%';
+      countEl.textContent = `0 / ${files.length}`;
+
+      const appendLog = (text, cls) => {
+        const div = document.createElement('div');
+        div.className = cls || '';
+        div.textContent = text;
+        log.prepend(div);
+      };
+
+      let done = 0, okCount = 0, skipCount = 0, gpsCount=0;
+      for(const error of inputErrors)appendLog("✕ "+error,"log-err");
+
+      for (const entry of files) {
+        done++;
+        countEl.textContent = `${done} / ${files.length}`;
+        fill.style.width = `${Math.round(((done - 0.5) / files.length) * 100)}%`;
+
+        let f;
+        try{label.textContent=entry.zip?'解壓：'+entry.name:'處理：'+entry.name;f=await entry.getFile();}
+        catch(e){appendLog('✕ '+entry.name+'：'+e.message,'log-err');continue;}
+        const isVideo = /^video\//i.test(f.type) || /\.(mp4|mov|m4v|mkv|webm|avi|3gp)$/i.test(f.name);
+        // 計算原圖 SHA-256（小於 100MB 才在瀏覽器算）
+        let origHash = '';
+        if (f.size <= 100 * 1024 * 1024) {
+          origHash = (await sha256Hex(f)) || '';
+          if (origHash) {
+            try {
+              const chkRes = await fetch(`${API}?action=check`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hashes: [origHash] }),
+              });
+              const chk = await chkRes.json();
+              if (chk.ok && chk.missing.length === 0) {
+                skipCount++;
+                let repaired = false;
+                if (repairMissingGps && !isVideo) {
+                  try {
+                    const gps = (await inspectFileGps(f)).gps;
+                    if (gps) {
+                      const response = await callApi('repair_gps', {}, {hash:origHash, lat:gps.lat, lon:gps.lon});
+                      repaired = response.updated > 0;
+                    }
+                  } catch (_) {}
+                }
+                appendLog(repaired ? `✓ 已補登 GPS（未重複上傳）：${f.name}` : `↷ 已存在，略過：${f.name}`, repaired?'log-ok':'log-skip');
+                fill.style.width = `${Math.round((done / files.length) * 100)}%`;
+                continue;
+              }
+            } catch (_) {}
+          }
+        }
+
+        let result;
+        try {
+          if (isVideo) {
+            label.textContent = `分析影片：${f.name}`;
+            result = await processVideoClient(f, allowVideoCompress, (msg) => { label.textContent = `${f.name} — ${msg}`; });
+          } else {
+            label.textContent = `瀏覽器處理圖片：${f.name}`;
+            result = await processImageClient(f);
+          }
+        } catch (err) {
+          result = { fileToUpload: f, thumbBlob: null, status: isVideo ? 'video_kept_original' : 'kept_original_smaller', width: 0, height: 0 };
+          if (!isVideo && f.size <= 32*1024*1024) {
+            try { result.gpsInfo=await inspectFileGps(f);result.gps=result.gpsInfo.gps; } catch (_) {}
+          }
+        }
+
+        label.textContent = `上傳中：${f.name}`;
+        const fd = new FormData();
+        fd.append('file', result.fileToUpload);
+        if (result.thumbBlob) {
+          fd.append('thumb', result.thumbBlob, 'thumb.jpg');
+          const previewBlob = await previewBlobFromThumb(result.thumbBlob);
+          if (previewBlob) fd.append('preview', previewBlob, 'preview.jpg');
+        }
+        fd.append('orig_filename', f.name);
+        fd.append('orig_size', String(f.size));
+        if (origHash) fd.append('orig_hash', origHash);
+        if (repairMissingGps) fd.append('repair_missing_gps', '1');
+        fd.append('last_modified', String(f.lastModified || ''));
+        fd.append('compression_status', result.status || 'client_uploaded');
+        if (result.bpp !== undefined && result.bpp !== null) fd.append('bpp', String(result.bpp));
+        if (result.exifPreserved !== undefined) fd.append('exif_preserved', String(result.exifPreserved));
+        if (result.width) fd.append('width', String(result.width));
+        if (result.height) fd.append('height', String(result.height));
+        if (result.duration !== undefined && result.duration !== null) fd.append('duration', String(result.duration));
+        if (!isVideo) fd.append('gps_input_status',result.gpsInfo?.status||'unreadable');
+        if (result.gps && Number.isFinite(result.gps.lat) && Number.isFinite(result.gps.lon)) {
+          fd.append('gps_lat', String(result.gps.lat)); fd.append('gps_lon', String(result.gps.lon));
+        }
+
+        try {
+          const res = await fetch(`${API}?action=upload`, { method: 'POST', body: fd });
+          const data = await res.json();
+          if (!data.ok) {
+            appendLog(`✕ ${f.name}：${data.error || '失敗'}`, 'log-err');
+          } else if (data.duplicate) {
+            skipCount++;
+            appendLog(data.gps_repaired ? `✓ 已補登 GPS（未重複儲存）：${f.name}` : `↷ 已存在，略過：${f.name}`, data.gps_repaired?'log-ok':'log-skip');
+          } else {
+            okCount++;
+            const a = data.asset;
+            const st = statusLabel[a.compression_status] || a.compression_status;
+            const saved = a.orig_size > 0 ? Math.round((1 - a.compressed_size / a.orig_size) * 100) : 0;
+            const diffText = saved > 0 ? ` (省 ${saved}%)` : '';
+            const extra = result.bpp !== undefined ? ` · bpp ${result.bpp}` : (result.bitrateMbps ? ` · ${result.bitrateMbps.toFixed(1)} Mbps` : '');
+            const gpsText=isVideo?'':(' · GPS：'+gpsInputLabel(result.gpsInfo?.status)+' → '+(a.gps_saved?'NAS 已入庫':'未入庫'));
+            if(a.gps_saved)gpsCount++;
+            appendLog(`✓ ${f.name}：${fmtBytes(a.orig_size)} → ${fmtBytes(a.compressed_size)}${diffText} · ${st}${extra}${gpsText}`, !isVideo&&!a.gps_saved?'log-skip':'log-ok');
+          }
+        } catch (_) {
+          appendLog(`✕ ${f.name}：上傳失敗或連線超時`, 'log-err');
+        }
+        fill.style.width = `${Math.round((done / files.length) * 100)}%`;
+      }
+
+      label.textContent = `完成：成功 ${okCount} 項，GPS 入庫 ${gpsCount} 項，略過重複 ${skipCount} 項`;
+      if (currentIndex >= 0) pendingRefresh = true; else await loadTimeline();
+    }
+
+    // ====== Lightbox ======
+    async function openLightbox(idx) {
+      if (idx < 0 || idx >= flatList.length || !canLeaveNote()) return;
+      currentIndex = idx;
+      const item = flatList[idx];
+      startPhotoEditor(item);
+
+      document.getElementById('lightbox').classList.remove('hidden');
+      setLightboxDetails(false);
+      document.body.classList.add('viewing-photo');
+      const lbImg = document.getElementById('lbImg');
+      const lbVid = document.getElementById('lbVideo');
+      const src = `${API}?action=photo&id=${encodeURIComponent(item.id)}`;
+
+      if (item.media_type === 'video') {
+        lbImg.classList.add('hidden'); lbImg.src = '';
+        lbVid.classList.remove('hidden'); lbVid.src = src;
+      } else {
+        lbVid.pause(); lbVid.classList.add('hidden'); lbVid.src = '';
+        lbImg.classList.remove('hidden'); lbImg.src = src;
+      }
+
+      document.getElementById('lbFilename').textContent = item.filename;
+      document.getElementById('lbDownload').href = `${src}&download=1`;
+
+      const metaEl = document.getElementById('lbMeta');
+      metaEl.innerHTML = '<span class="meta-label">讀取中...</span><span class="meta-val"></span>';
+      let data;
+      try { data = await callApi('meta', {id:item.id}); } catch (e) { if (photoEditId === item.id) document.getElementById('noteStatus').textContent = e.message; return; }
+      if (currentIndex < 0 || flatList[currentIndex]?.id !== item.id) return;
+      if (!data.ok) { document.getElementById('noteStatus').textContent = data.error || '讀取失敗'; return; }
+      const a = data.asset;
+      populatePhotoEditor(a);
+      prepareLightboxPreview(a);
+
+      const rows = [
+        ['類型', a.media_type === 'video' ? '影片' : '圖片'],
+        ['拍攝時間', a.taken_at.replace('T', ' ')],
+        ['容量變化', `${fmtBytes(a.orig_size)} → ${fmtBytes(a.compressed_size)}`],
+        ['處理方式', statusLabel[a.compression_status] || a.compression_status],
+      ];
+      if (a.width > 0 && a.height > 0) rows.push(['尺寸', `${a.width} × ${a.height}`]);
+      if (a.duration !== null) rows.push(['片長', fmtDuration(a.duration)]);
+      if (a.bpp !== null) rows.push(['原圖 bpp', String(a.bpp)]);
+      if (a.media_type === 'image') rows.push(['EXIF 狀態', a.exif_preserved ? '已保留原圖 APP1' : '無原始 EXIF']);
+      if (a.camera_make || a.camera_model) rows.push(['裝置', [a.camera_make, a.camera_model].filter(Boolean).join(' ')]);
+      if (a.lens_model) rows.push(['鏡頭', a.lens_model]);
+      const params = [a.focal_length, a.f_number, a.exposure_time, a.iso ? `ISO ${a.iso}` : null].filter(Boolean);
+      if (params.length) rows.push(['拍攝參數', params.join(' · ')]);
+      rows.push(['GPS 座標', a.gps_lat!==null&&a.gps_lon!==null ? `${a.gps_lat}, ${a.gps_lon}` : '未記錄']);
+      rows.push(['GPS 狀態', gpsSourceLabel(a.gps_source,a.gps_lat,a.gps_lon)]);
+
+      metaEl.innerHTML = '';
+      for (const [k, v] of rows) {
+        const l = document.createElement('span'); l.className = 'meta-label'; l.textContent = k;
+        const val = document.createElement('span'); val.className = 'meta-val'; val.textContent = v;
+        metaEl.appendChild(l); metaEl.appendChild(val);
+      }
+    }
+
+    function closeLightbox(force = false) {
+      if (force !== true && !canLeaveNote()) return;
+      const lbVid = document.getElementById('lbVideo');
+      lbVid.pause(); lbVid.src = '';
+      document.getElementById('lbImg').src = '';
+      document.getElementById('lightbox').classList.add('hidden');
+      setLightboxDetails(false);
+      document.body.classList.remove('viewing-photo');
+      currentIndex = -1;
+      afterPhotoClose();
+    }
+
+    // Event bindings
+    const zone = document.getElementById('uploadZone');
+    const fileInput = document.getElementById('fileInput');
+    zone.onclick = (e) => { if (!e.target.closest('button,input,label,.upload-opts,.upload-picker-actions')) fileInput.click(); };
+    fileInput.onchange = (e) => { handleFiles(e.target.files); fileInput.value = ''; };
+    zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('dragover'); };
+    zone.ondragleave = () => zone.classList.remove('dragover');
+    zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove('dragover'); handleFiles(e.dataTransfer.files); };
+
+    document.getElementById('lbClose').onclick = closeLightbox;
+    document.getElementById('lbPrev').onclick = () => { if (currentIndex > 0) openLightbox(currentIndex - 1); };
+    document.getElementById('lbNext').onclick = () => { if (currentIndex < flatList.length - 1) openLightbox(currentIndex + 1); };
+    document.getElementById('lbDelete').onclick = async () => {
+      if (currentIndex < 0) return;
+      const item = flatList[currentIndex];
+      if (!confirm(`確定要刪除「${item.filename}」嗎？`)) return;
+      const res = await fetch(`${API}?action=delete&id=${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.ok) { closeLightbox(true); await loadTimeline(); }
+      else alert(data.error || '刪除失敗');
+    };
+    document.addEventListener('keydown', (e) => {
+      if (currentIndex < 0 || !document.getElementById('organizeModal').classList.contains('hidden')) return;
+      if (e.target.matches('input, textarea, select, button') && e.key !== 'Escape') return;
+      if (e.key === 'Escape') closeLightbox();
+      if (e.key === 'ArrowLeft' && currentIndex > 0) openLightbox(currentIndex - 1);
+      if (e.key === 'ArrowRight' && currentIndex < flatList.length - 1) openLightbox(currentIndex + 1);
+    });
+
+  </script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="zip-import.js?v=4.3.0"></script>
+  <script src="album.js?v=4.3.0"></script>
+  <script src="sync-devices.js?v=4.3.0"></script>
+</body>
+</html>
