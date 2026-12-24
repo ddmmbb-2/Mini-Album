@@ -175,13 +175,14 @@ function preview_request(string $action): never {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if ($action === 'preview' && $method !== 'GET') fail('Method Not Allowed',405);
     if ($action === 'save_preview' && ($method !== 'POST' || ($_SERVER['HTTP_X_MINI_ALBUM_PREVIEW'] ?? '') !== '1')) fail('Method Not Allowed',405);
-    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     if (!is_file(DB_PATH) || !extension_loaded('pdo_sqlite')) fail('找不到相簿。', 404);
     $db = new PDO('sqlite:' . DB_PATH, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
     $db->exec('PRAGMA busy_timeout=2000');
+    if (!device_session_valid($db,$uid)) { $_SESSION=[]; fail('裝置已撤銷，請重新登入。',401); }
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     $row = preview_asset($db, $uid, $id);
     if (!$row) fail('找不到該項目。', 404);
     if ($action === 'save_preview') {

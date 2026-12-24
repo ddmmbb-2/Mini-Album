@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Mini Album v4.3 API for Synology NAS (Web Station + PHP 8.2)
+ * Mini Album v4.4 API for Synology NAS (Web Station + PHP 8.2)
  * - Client-side (Web) smart compression & thumbnail generation -> minimal NAS CPU load
  * - Server still supports server-side GD fallback & EXIF indexing for future App uploads
  * - No ffmpeg required! Browser generates video poster thumbnails & bitrate-based compression
@@ -139,6 +139,18 @@ function get_db(): PDO {
             last_used_at TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_sync_devices_user ON sync_devices(user_id);
+        CREATE TABLE IF NOT EXISTS sync_web_access (
+            device_id TEXT PRIMARY KEY REFERENCES sync_devices(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS sync_pair_requests (
+            id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            expires_at INTEGER NOT NULL, approved_device TEXT REFERENCES sync_devices(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS sync_web_tickets (
+            ticket_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES sync_web_access(device_id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sync_web_tickets_device ON sync_web_tickets(device_id);
     SQL);
 
     // 舊資料庫原地升級；以寫入鎖避免不同使用者同時補欄位。
@@ -203,9 +215,17 @@ function is_valid_uuid(string $id): bool {
     return preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/', $id) === 1;
 }
 
+// A device-originated browser session remains valid only while its device is authorized.
+function device_session_valid(PDO $db, string $uid): bool {
+    if (!isset($_SESSION['sync_device_id'])) return true;
+    $s=$db->prepare('SELECT 1 FROM sync_web_access w JOIN sync_devices d ON d.id=w.device_id WHERE d.id=? AND d.user_id=?');
+    $s->execute([$_SESSION['sync_device_id'],$uid]);
+    return (bool)$s->fetchColumn();
+}
 function current_user(PDO $db): ?array {
     $uid = $_SESSION['user_id'] ?? null;
     if (!is_string($uid) || !is_valid_uuid($uid)) return null;
+    if (!device_session_valid($db,$uid)) { $_SESSION=[]; return null; }
     $stmt = $db->prepare('SELECT id, username, role, created_at FROM users WHERE id = ? LIMIT 1');
     $stmt->execute([$uid]);
     $u = $stmt->fetch();
@@ -498,6 +518,7 @@ switch ($action) {
             'setup_required' => ($userCount === 0),
             'logged_in'      => ($u !== null),
             'user'           => $u,
+            'device_session' => $u !== null && isset($_SESSION['sync_device_id']),
         ]);
     }
 
@@ -516,6 +537,7 @@ switch ($action) {
         @mkdir(user_base_dir($uid) . '/photos', 0775, true);
         @mkdir(user_base_dir($uid) . '/thumbs', 0775, true);
         session_regenerate_id(true);
+        $_SESSION = [];
         $_SESSION['user_id'] = $uid;
         json_out(['ok' => true, 'user' => ['id' => $uid, 'username' => $username, 'role' => 'admin']]);
     }
@@ -528,6 +550,7 @@ switch ($action) {
         $u = $stmt->fetch();
         if (!$u || !password_verify((string)($body['password'] ?? ''), $u['password_hash'])) fail('帳號或密碼錯誤。', 401);
         session_regenerate_id(true);
+        $_SESSION = [];
         $_SESSION['user_id'] = $u['id'];
         json_out(['ok' => true, 'user' => ['id' => $u['id'], 'username' => $u['username'], 'role' => $u['role']]]);
     }
@@ -607,7 +630,7 @@ switch ($action) {
         header('Cache-Control: no-store');json_out(['ok'=>true,'id'=>$id,'token'=>$token,'name'=>$name]);
     }
     case 'sync_devices': {
-        $u=require_auth($db);$s=$db->prepare('SELECT id,name,created_at,last_used_at FROM sync_devices WHERE user_id=? ORDER BY created_at DESC');
+        $u=require_auth($db);$s=$db->prepare('SELECT d.id,d.name,d.created_at,d.last_used_at,EXISTS(SELECT 1 FROM sync_web_access w WHERE w.device_id=d.id) AS web_login FROM sync_devices d WHERE d.user_id=? ORDER BY d.created_at DESC');
         $s->execute([$u['id']]);header('Cache-Control: no-store');json_out(['ok'=>true,'devices'=>$s->fetchAll()]);
     }
     case 'sync_device_revoke': {
@@ -615,6 +638,91 @@ switch ($action) {
         if (!is_string($id)||!is_valid_uuid($id)) fail('裝置 ID 無效。');
         $s=$db->prepare('DELETE FROM sync_devices WHERE id=? AND user_id=?');$s->execute([$id,$u['id']]);
         if (!$s->rowCount()) fail('找不到裝置。',404);json_out(['ok'=>true]);
+    }
+    // Browser-approved pairing. No account password or long-lived credential travels in a URL.
+    case 'sync_pair_start': {
+        if (!$isHttps) fail('裝置配對需要 HTTPS。',403);
+        $body=json_body();$name=name_field($body['name']??'');
+        $id=uuidv4();$secret=bin2hex(random_bytes(32));$now=time();
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $db->prepare('DELETE FROM sync_pair_requests WHERE expires_at<=?')->execute([$now]);
+            if ((int)$db->query('SELECT COUNT(*) FROM sync_pair_requests')->fetchColumn()>=100) {
+                $db->exec('ROLLBACK');fail('裝置配對忙碌，請稍後再試。',429);
+            }
+            $db->prepare('INSERT INTO sync_pair_requests(id,secret_hash,name,expires_at) VALUES(?,?,?,?)')->execute([$id,hash('sha256',$secret),$name,$now+300]);
+            $db->exec('COMMIT');
+        } catch (Throwable $e) { $db->exec('ROLLBACK'); throw $e; }
+        header('Cache-Control: no-store');
+        json_out(['ok'=>true,'request_id'=>$id,'secret'=>$secret,'expires_in'=>300]);
+    }
+    case 'sync_pair_info': {
+        if (!$isHttps) fail('裝置配對需要 HTTPS。',403);
+        $u=require_auth($db);$body=json_body();$id=$body['id']??'';
+        if (isset($_SESSION['sync_device_id'])) fail('請先以帳密登入網頁，才可允許新裝置。',403);
+        if (!is_string($id)||!is_valid_uuid($id)) fail('裝置請求無效。');
+        $q=$db->prepare('SELECT name FROM sync_pair_requests WHERE id=? AND expires_at>? AND approved_device IS NULL');
+        $q->execute([$id,time()]);$r=$q->fetch();
+        if (!$r) fail('配對已完成或逾時，請回 APP 重新配對。',404);
+        header('Cache-Control: no-store');json_out(['ok'=>true,'name'=>$r['name'],'username'=>$u['username'],'code'=>strtoupper(substr($id,0,6))]);
+    }
+    case 'sync_pair_approve': {
+        if (!$isHttps) fail('裝置配對需要 HTTPS。',403);
+        $u=require_auth($db);$body=json_body();$id=$body['id']??'';
+        if (isset($_SESSION['sync_device_id'])) fail('請先以帳密登入網頁，才可允許新裝置。',403);
+        if (!is_string($id)||!is_valid_uuid($id)) fail('裝置請求無效。');
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $q=$db->prepare('SELECT secret_hash,name FROM sync_pair_requests WHERE id=? AND expires_at>? AND approved_device IS NULL');
+            $q->execute([$id,time()]);$r=$q->fetch();
+            if (!$r) { $db->exec('ROLLBACK');fail('配對已完成或逾時。',404); }
+            $q=$db->prepare('SELECT COUNT(*) FROM sync_devices WHERE user_id=?');$q->execute([$u['id']]);
+            if ((int)$q->fetchColumn()>=30) { $db->exec('ROLLBACK');fail('已達裝置上限，請先撤銷不用的裝置。',409); }
+            $db->prepare('INSERT INTO sync_devices(id,user_id,name,token_hash,created_at) VALUES(?,?,?,?,?)')->execute([$id,$u['id'],$r['name'],$r['secret_hash'],gmdate('c')]);
+            $db->prepare('INSERT INTO sync_web_access(device_id) VALUES(?)')->execute([$id]);
+            $db->prepare('UPDATE sync_pair_requests SET approved_device=? WHERE id=?')->execute([$id,$id]);
+            $db->exec('COMMIT');
+        } catch(Throwable $e) { $db->exec('ROLLBACK');throw $e; }
+        header('Cache-Control: no-store');json_out(['ok'=>true]);
+    }
+    case 'sync_pair_status': {
+        if (!$isHttps) fail('裝置配對需要 HTTPS。',403);
+        $body=json_body();$id=$body['id']??'';$secret=$_SERVER['HTTP_X_MINI_ALBUM_TOKEN']??'';
+        if (!is_string($id)||!is_valid_uuid($id)||!is_string($secret)||!preg_match('/^[a-f0-9]{64}$/D',$secret)) fail('裝置請求無效。',401);
+        $q=$db->prepare('SELECT r.approved_device,d.user_id,u.username FROM sync_pair_requests r LEFT JOIN sync_devices d ON d.id=r.approved_device LEFT JOIN users u ON u.id=d.user_id WHERE r.id=? AND r.secret_hash=? AND r.expires_at>?');
+        $q->execute([$id,hash('sha256',$secret),time()]);$r=$q->fetch();
+        if (!$r) fail('配對逾時或已撤銷。',404);
+        header('Cache-Control: no-store');json_out(['ok'=>true,'approved'=>$r['approved_device']!==null,'device_id'=>$r['approved_device'],'user_id'=>$r['user_id'],'username'=>$r['username']]);
+    }
+    case 'sync_web_ticket': {
+        if (!$isHttps) fail('網頁登入需要 HTTPS。',403);
+        json_body();$u=sync_device_auth($db);
+        $ticket=bin2hex(random_bytes(32));$now=time();
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $q=$db->prepare('SELECT 1 FROM sync_web_access WHERE device_id=?');$q->execute([$u['device_id']]);
+            if (!$q->fetchColumn()) { $db->exec('ROLLBACK');fail('此裝置只允許上傳，請以網頁許可方式重新配對。',403); }
+            $db->prepare('DELETE FROM sync_web_tickets WHERE expires_at<=? OR device_id=?')->execute([$now,$u['device_id']]);
+            $db->prepare('INSERT INTO sync_web_tickets(ticket_hash,device_id,expires_at) VALUES(?,?,?)')->execute([hash('sha256',$ticket),$u['device_id'],$now+60]);
+            $db->exec('COMMIT');
+        } catch(Throwable $e) { $db->exec('ROLLBACK');throw $e; }
+        header('Cache-Control: no-store');json_out(['ok'=>true,'ticket'=>$ticket]);
+    }
+    case 'sync_web_login': {
+        if (!$isHttps) fail('網頁登入需要 HTTPS。',403);
+        $body=json_body();$ticket=$body['ticket']??'';
+        if (!is_string($ticket)||!preg_match('/^[a-f0-9]{64}$/D',$ticket)) fail('登入憑證無效。',401);
+        $hash=hash('sha256',$ticket);
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $q=$db->prepare('SELECT d.id,d.user_id FROM sync_web_tickets t JOIN sync_web_access w ON w.device_id=t.device_id JOIN sync_devices d ON d.id=w.device_id WHERE t.ticket_hash=? AND t.expires_at>?');
+            $q->execute([$hash,time()]);$r=$q->fetch();
+            if (!$r) { $db->exec('ROLLBACK');fail('登入憑證已失效，請回 APP 再開啟一次。',401); }
+            $db->prepare('DELETE FROM sync_web_tickets WHERE ticket_hash=?')->execute([$hash]);
+            $db->exec('COMMIT');
+        } catch(Throwable $e) { $db->exec('ROLLBACK');throw $e; }
+        session_regenerate_id(true);$_SESSION=['user_id'=>$r['user_id'],'sync_device_id'=>$r['id']];
+        header('Cache-Control: no-store');json_out(['ok'=>true]);
     }
     case 'sync_ping': {
         $u=sync_device_auth($db);header('Cache-Control: no-store');
@@ -734,6 +842,10 @@ switch ($action) {
                     $meta['gps_lat']=null;$meta['gps_lon']=null;
                 }
             }
+        }
+        if ($isVideo && valid_auto_gps($_POST['gps_lat']??null,$_POST['gps_lon']??null)) {
+            $meta['gps_lat']=round((float)$_POST['gps_lat'],6);$meta['gps_lon']=round((float)$_POST['gps_lon'],6);
+            $gpsSource='original-video';
         }
         if ($isImage && $imgInfo[2] === IMAGETYPE_JPEG && $meta['camera_model'] !== null) {
             $exifPreserved = 1;

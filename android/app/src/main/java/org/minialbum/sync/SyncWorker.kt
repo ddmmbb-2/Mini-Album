@@ -42,6 +42,7 @@ internal object Schedule {
     fun cancel(c:Context){val wm=WorkManager.getInstance(c);wm.cancelUniqueWork(PERIODIC);wm.cancelUniqueWork(MANUAL)}
 }
 
+@androidx.media3.common.util.UnstableApi
 class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params) {
     override fun doWork():Result {
         if(!lock.tryLock())return Result.retry()
@@ -78,16 +79,18 @@ class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params)
                 val begin=System.currentTimeMillis()
                 while(!stopped()&&System.currentTimeMillis()-begin<7*60*1000){
                     val t=q.next(conn.scope)?:break
+                    if(t.item.video&&s.compressVideos&&System.currentTimeMillis()-begin>2*60*1000)return Result.retry()
                     val dir=File(c.cacheDir,"album-upload-${t.id}").apply{deleteRecursively();mkdirs()}
                     try{
                         s.lastStatus="正在處理：${t.item.name}"
-                        val source=Processor.original(c,t.item,dir,::stopped)
+                        val source=Processor.original(c,t.item,dir,::stopped,s.compressVideos)
                         if(stopped())return Result.success()
                         if(api.exists(source.hash)){q.mark(t.id,"done","NAS 已存在",t.attempts);continue}
-                        val p=Processor.prepare(source,dir,s.compress)
+                        if(t.item.video&&s.compressVideos)s.lastStatus="正在檢查／壓縮影片：${t.item.name}"
+                        val p=Processor.prepare(source,dir,s.compress,c,s.compressVideos,::stopped, maxOf(1000L,6*60*1000-(System.currentTimeMillis()-begin)))
                         if(stopped())return Result.success()
                         val r=api.upload(p)
-                        val detail=if(r.optBoolean("duplicate"))"NAS 已存在" else if(t.item.video)"影片已上傳" else if(r.optJSONObject("asset")?.optBoolean("gps_saved")==true)"已上傳 · GPS 已入庫" else "已上傳 · 未找到 GPS"
+                        val detail=if(r.optBoolean("duplicate"))"NAS 已存在" else if(t.item.video){when(p.fields["compression_status"]){"video_compressed_app"->"影片已壓縮上傳 · ${source.originalSize/1024/1024}→${p.media.length()/1024/1024} MiB";"video_skipped_bitrate"->"低碼率影片 · 保留原檔";else->"影片已上傳 · 保留原檔"}} else if(r.optJSONObject("asset")?.optBoolean("gps_saved")==true)"已上傳 · GPS 已入庫" else "已上傳 · 未找到 GPS"
                         q.mark(t.id,"done",detail,t.attempts)
                     }catch(e:Permanent){
                         q.mark(t.id,"failed",e.message?:"原始檔無法讀取",t.attempts+1)

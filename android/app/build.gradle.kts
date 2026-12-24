@@ -9,8 +9,8 @@ android {
         applicationId = "org.minialbum.sync"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-alpha.1"
+        versionCode = 2
+        versionName = "0.2.0-alpha.1"
     }
     val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
     if (!ksPath.isNullOrBlank()) {
@@ -36,6 +36,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("androidx.media3:media3-transformer:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 }

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Mini Album 裝置連線</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#183430;background:#f2f6f3}body{margin:0;padding:24px;display:grid;place-items:center;min-height:calc(100vh - 48px)}main{box-sizing:border-box;width:min(100%,440px);padding:26px;border:1px solid #d8e5df;border-radius:20px;background:white;box-shadow:0 16px 48px #18343012}h1{margin:0 0 16px;font-size:24px}p{line-height:1.65;overflow-wrap:anywhere}label{display:block;margin-top:14px;font-weight:600}input,button,a.btn{box-sizing:border-box;width:100%;font:inherit;min-height:48px;border-radius:10px}input{padding:12px;border:1px solid #c5d7cf}button,a.btn{padding:12px;border:0;background:#236d61;color:white;font-weight:600;margin-top:16px;display:block;text-align:center;text-decoration:none}button:disabled{opacity:.6}.secondary{background:#e9f1ec!important;color:#236d61!important}#code{font-size:28px;letter-spacing:5px;font-weight:bold}#error{color:#a13d34} [hidden]{display:none!important}
+</style>
+<script defer src="app-link.js"></script>
+</head>
+<body><main>
+<h1 id="title">正在連線 Mini Album</h1>
+<p id="status" role="status">請稍候…</p>
+<form id="login" hidden>
+<label for="username">帳號</label><input id="username" autocomplete="username" required>
+<label for="password">密碼</label><input id="password" type="password" autocomplete="current-password" required>
+<button type="submit">登入網頁</button>
+</form>
+<section id="approve" hidden>
+<p>帳號：<strong id="account"></strong></p><p>裝置：<strong id="device"></strong></p>
+<p>確認 APP 顯示的驗證代碼相同：</p><div id="code"></div>
+<p>允許後，此裝置可上傳檔案並以此帳號開啟網頁，包括瀏覽、編輯及刪除等帳號原有權限。只允許自己的裝置。</p>
+<button id="allow" type="button">允許此裝置</button>
+<button class="secondary" id="switchAccount" type="button">改用其他帳號</button>
+</section>
+<p id="error" role="alert"></p>
+<a class="btn secondary" href="./" id="home" hidden>回到網頁相簿</a>
+</main></body></html>

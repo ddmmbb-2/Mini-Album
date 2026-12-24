@@ -32,7 +32,7 @@ internal class Api(private val base:String,private val token:String) {
         val c=URL(base+"api.php?action="+action).openConnection() as HttpURLConnection
         c.instanceFollowRedirects=false
         c.requestMethod=method;c.connectTimeout=20000;c.readTimeout=120000
-        c.setRequestProperty("X-Mini-Album-Token",token)
+        if(token.isNotEmpty())c.setRequestProperty("X-Mini-Album-Token",token)
         c.setRequestProperty("Accept","application/json")
         c.useCaches=false
         return c
@@ -43,6 +43,12 @@ internal class Api(private val base:String,private val token:String) {
         val json=try{JSONObject(raw)}catch(_:Exception){null}
         if(status !in 200..299||json?.optBoolean("ok")!=true)throw ApiError(status,json?.optString("error")?.takeIf{it.isNotBlank()}?:"伺服器回應異常（HTTP $status）")
         return json ?: throw ApiError(status,"伺服器回應異常")
+    }
+    fun post(action:String,body:JSONObject=JSONObject()):JSONObject {
+        val data=body.toString().toByteArray(Charsets.UTF_8)
+        val c=open(action,"POST")
+        try{c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.setFixedLengthStreamingMode(data.size);c.outputStream.use{it.write(data)};return response(c)}
+        finally{c.disconnect()}
     }
     fun ping():JSONObject { val c=open("sync_ping","GET");try{return response(c)}finally{c.disconnect()} }
     fun exists(hash:String):Boolean{
@@ -77,21 +83,25 @@ internal data class Source(val path:File,val hash:String,val originalSize:Long,v
 internal data class Prepared(val media:File,val uploadName:String,val mime:String,val thumb:File?,val preview:File?,val fields:Map<String,String>)
 internal object Processor {
     private const val MAX=500L*1024*1024
-    fun original(c:Context,m:MediaItem,dir:File,stopped:()->Boolean):Source {
-        if(m.size>MAX)throw Permanent("原檔超過 500 MiB")
+    private const val MAX_VIDEO_SOURCE=2L*1024*1024*1024
+    fun original(c:Context,m:MediaItem,dir:File,stopped:()->Boolean,compressVideos:Boolean=false):Source {
+        val limit=if(m.video&&compressVideos)MAX_VIDEO_SOURCE else MAX
+        if(m.size>limit)throw Permanent("原檔超過本機處理上限")
+        if(m.size>0&&dir.usableSpace<m.size+64L*1024*1024)throw IOException("本機暫存空間不足")
         val uri=Uri.parse(m.uri)
-        val originalUri=if(m.video)uri else {
+        val originalUri=if(m.video&&!hasGpsPermission(c))uri else {
             if(!hasGpsPermission(c))throw Permanent("未授予原始照片定位資訊權限")
             MediaStore.setRequireOriginal(uri)
         }
-        val f=File(dir,"source")
+        val suffix=m.name.substringAfterLast('.',"").lowercase().takeIf{Regex("[a-z0-9]{1,8}").matches(it)}
+        val f=File(dir,if(suffix!=null)"source."+suffix else "source")
         val md=MessageDigest.getInstance("SHA-256")
         var n=0L
         try{
             c.contentResolver.openInputStream(originalUri)?.use{input->
                 f.outputStream().buffered().use{out->val buf=ByteArray(65536);while(true){
                     if(stopped())throw IOException("任務已停止")
-                    val count=input.read(buf);if(count<0)break;n+=count;if(n>MAX)throw Permanent("原檔超過 500 MiB")
+                    val count=input.read(buf);if(count<0)break;n+=count;if(n>limit)throw Permanent("原檔超過本機處理上限")
                     md.update(buf,0,count);out.write(buf,0,count)
                 }}
             } ?: throw Permanent("無法開啟原始檔")
@@ -100,25 +110,29 @@ internal object Processor {
         if(n<=0)throw Permanent("原始檔為空")
         return Source(f,md.digest().joinToString(""){"%02x".format(it.toInt() and 255)},n,m)
     }
-    fun prepare(src:Source,dir:File,compress:Boolean):Prepared {
+    @androidx.media3.common.util.UnstableApi
+    fun prepare(src:Source,dir:File,compress:Boolean,c:Context,compressVideos:Boolean,stopped:()->Boolean,encodeBudget:Long):Prepared {
         val m=src.item
         val fields=linkedMapOf("orig_filename" to m.name,"orig_hash" to src.hash,"orig_size" to src.originalSize.toString())
         val time=if(m.taken>0)m.taken else m.modified*1000
         if(time>0)fields["taken_at"]=SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss",Locale.US).format(Date(time))
         if(m.video){
             var thumb:File?=null;var preview:File?=null
+            val originalInfo=VideoTranscoder.inspect(src.path)
+            VideoTranscoder.gps(originalInfo)?.let{(lat,lon)->fields["gps_lat"]=lat.toString();fields["gps_lon"]=lon.toString();fields["gps_input_status"]="video"}
+            val result=VideoTranscoder.prepare(c,src.path,dir,compressVideos,stopped,encodeBudget)
+            if(result.media.length()>MAX)throw Permanent("影片超過 NAS 500 MiB，無法有效壓縮至上限內")
+            result.info?.let{fields["width"]=it.width.toString();fields["height"]=it.height.toString();fields["duration"]=(it.durationMs/1000.0).toString()}
             val retr=MediaMetadataRetriever()
             try {
-                retr.setDataSource(src.path.absolutePath)
-                retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.let{fields["width"]=it}
-                retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.let{fields["height"]=it}
-                retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let{fields["duration"]=(it/1000.0).toString()}
+                retr.setDataSource(result.media.absolutePath)
                 retr.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,420,420)?.let{b->
                     try{thumb=jpeg(b,File(dir,"thumb.jpg"),420,76);preview=jpeg(b,File(dir,"preview.jpg"),256,66)}finally{b.recycle()}
                 }
             }catch(_:Exception){}finally{runCatching{retr.release()}}
-            fields["compression_status"]="client_uploaded"
-            return Prepared(src.path,m.name,m.mime,thumb,preview,fields)
+            fields["compression_status"]=result.status
+            return if(result.media!=src.path)Prepared(result.media,m.name.substringBeforeLast('.')+".mp4","video/mp4",thumb,preview,fields)
+            else Prepared(src.path,m.name,m.mime,thumb,preview,fields)
         }
         val exif=try{ExifInterface(src.path)}catch(_:Exception){null}
         val geo=try{exif?.latLong}catch(_:Exception){null}

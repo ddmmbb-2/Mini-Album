@@ -40,6 +40,9 @@ internal class Settings(private val context: Context) {
     var compress: Boolean
         get() = p.getBoolean("compress", true)
         set(v) { p.edit().putBoolean("compress", v).apply() }
+    var compressVideos: Boolean
+        get() = p.getBoolean("compress_videos", true)
+        set(v) { p.edit().putBoolean("compress_videos", v).apply() }
     var videos: Boolean
         get() = p.getBoolean("videos", false)
         set(v) { p.edit().putBoolean("videos", v).apply() }

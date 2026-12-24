@@ -420,10 +420,10 @@
   <div id="syncDevicesModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="syncDevicesTitle">
     <div class="modal">
       <div class="modal-head"><h2 id="syncDevicesTitle">手機同步裝置</h2><button id="syncDevicesClose" class="btn btn-ghost btn-sm" type="button">關閉</button></div>
-      <p class="sync-hint">建立裝置授權碼，貼入 Mini Album Sync APK。授權僅限檢查重複照片及上傳，無法瀏覽、刪除或管理相簿。</p>
+      <p class="sync-hint">新版 APP 只需輸入網址，開啟網頁後確認允許裝置即可。下方手動授權碼僅提供舊版 APP 或 Immich 搬移工具使用，無法登入網頁。</p>
       <form id="syncDeviceForm">
         <div class="field"><label for="syncDeviceName">裝置名稱</label><input id="syncDeviceName" required maxlength="120" placeholder="例如：我的手機"></div>
-        <button class="btn btn-primary btn-block" id="syncDeviceCreate" type="submit">產生授權碼</button>
+        <button class="btn btn-primary btn-block" id="syncDeviceCreate" type="submit">產生手動上傳授權碼</button>
       </form>
       <div id="syncTokenWrap" class="hidden sync-token">
         <label for="syncToken">授權碼（只顯示這一次）</label>
@@ -519,9 +519,10 @@
       skipped_low_bpp: '低 bpp 直接保留原圖',
       kept_original_smaller: '壓縮較大，保留原檔',
       video_compressed_web: '瀏覽器已壓縮影片',
+      video_compressed_app: '手機 APP 已壓縮影片',
       video_skipped_bitrate: '低碼率保留原片',
       video_kept_original: '保留原始影片',
-      video_unsupported_codec: '保留原片（瀏覽器不支援壓縮格式）',
+      video_unsupported_codec: '保留原片（無法安全完成影片壓縮）',
     };
 
     const fmtBytes = (b) => {
@@ -1415,7 +1416,7 @@
   </script>
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="zip-import.js?v=4.3.0"></script>
-  <script src="album.js?v=4.3.0"></script>
-  <script src="sync-devices.js?v=4.3.0"></script>
+  <script src="album.js?v=4.4.0"></script>
+  <script src="sync-devices.js?v=4.4.0"></script>
 </body>
 </html>

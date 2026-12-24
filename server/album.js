@@ -376,7 +376,7 @@ $('lightbox').querySelector('.lb-main').addEventListener('touchend',e=>{
 $('lightbox').querySelector('.lb-main').addEventListener('touchcancel',()=>{lightboxSwipe=null;},{passive:true});
 
 function gpsSourceLabel(source,lat,lon){
-  const labels={'embedded-exif':'NAS 影像 EXIF 已入庫','original-exif':'原始照片 EXIF 獨立入庫','original-xmp':'原始照片 XMP 獨立入庫','original':'原始照片座標入庫','stored-exif':'重新讀取 NAS 檔案 EXIF','repaired-original':'從原始照片補登','manual':'手動指定','removed':'使用者已移除定位','missing':'選取檔案未找到 GPS（Android Chrome 可能遮蔽）','invalid':'來源 GPS 不完整或無效','zero':'來源 GPS 全零（可能遭 Android 遮蔽）','unreadable':'來源 GPS 無法讀取','unknown':'未確認來源 GPS'};
+  const labels={'embedded-exif':'NAS 影像 EXIF 已入庫','original-video':'原始影片 GPS 獨立入庫','original-exif':'原始照片 EXIF 獨立入庫','original-xmp':'原始照片 XMP 獨立入庫','original':'原始照片座標入庫','stored-exif':'重新讀取 NAS 檔案 EXIF','repaired-original':'從原始照片補登','manual':'手動指定','removed':'使用者已移除定位','missing':'選取檔案未找到 GPS（Android Chrome 可能遮蔽）','invalid':'來源 GPS 不完整或無效','zero':'來源 GPS 全零（可能遭 Android 遮蔽）','unreadable':'來源 GPS 無法讀取','unknown':'未確認來源 GPS'};
   if(source&&labels[source])return labels[source];
   return lat!=null&&lon!=null?'舊版 GPS 索引':'舊版檔案未索引，可嘗試重讀或從原始檔補登';
 }

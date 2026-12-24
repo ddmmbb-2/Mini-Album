@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 class MainActivity:Activity() {
     private val background=Executors.newSingleThreadExecutor()
@@ -39,6 +40,12 @@ class MainActivity:Activity() {
     private lateinit var autoSwitch:Switch
     private lateinit var pauseSwitch:Switch
     private var updating=false
+    private data class PairRequest(val base:String,val id:String,val secret:String,val deadline:Long)
+    private var pendingPair:PairRequest?=null
+    private var pairing=false
+    private var openingWeb=false
+    private val poll=Runnable{pollPair()}
+
     private val handler=Handler(Looper.getMainLooper())
     private val green=Color.rgb(35,109,97);private val ink=Color.rgb(24,52,48);private val muted=Color.rgb(88,110,105)
     private val tick=object:Runnable{override fun run(){refresh();handler.postDelayed(this,1800)}}
@@ -53,7 +60,7 @@ class MainActivity:Activity() {
     }
     override fun onResume(){super.onResume();handler.removeCallbacks(tick);handler.post(tick)}
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
-    override fun onDestroy(){handler.removeCallbacks(tick);background.shutdown();thumbnails.shutdown();queue.close();super.onDestroy()}
+    override fun onDestroy(){handler.removeCallbacks(tick);handler.removeCallbacks(poll);pendingPair=null;background.shutdown();thumbnails.shutdown();queue.close();super.onDestroy()}
     private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
     private fun rounded(color:Int,r:Int=16,stroke:Int?=null)=GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=null)setStroke(dp(1),stroke)}
     private fun text(value:String,size:Int=14,bold:Boolean=false,color:Int=ink)=TextView(this).apply{text=value;textSize=size.toFloat();setTextColor(color);if(bold)setTypeface(typeface,Typeface.BOLD);setLineSpacing(dp(2).toFloat(),1f)}
@@ -72,15 +79,15 @@ class MainActivity:Activity() {
     }
     private fun render(){
         add(root,text("Mini Album Sync",26,true),4)
-        add(root,text("手機照片備份 · 相簿瀏覽使用網頁",13,false,muted),3)
+        add(root,text("手機照片與影片備份 · 網頁相簿",13,false,muted),3)
         val hero=card();status=text("尚未同步",20,true,green);add(hero,status)
         counts=text("待上傳 0　已完成 0　失敗 0",14,true);add(hero,counts,9)
-        add(hero,button("選擇照片上傳",true){manual()},14,dp(48))
+        add(hero,button("選擇照片／影片上傳",true){manual()},14,dp(48))
         add(hero,button("立即同步"){if(!ready())return@button;s.paused=false;Schedule.configure(this,true);refresh()},8,dp(48))
         add(hero,button("開啟網頁相簿"){openWeb()},8,dp(48))
         val account=card();add(account,text("NAS 連線",17,true))
         connected=text("未連線",13,false,muted);connected.setTextIsSelectable(true);add(account,connected,6)
-        add(account,button("設定 NAS / 裝置授權"){pairDialog()},10,dp(48))
+        add(account,button("設定 NAS / 網頁許可裝置"){pairDialog()},10,dp(48))
         add(account,button("中斷本機連線"){disconnect()},8,dp(48))
         val rights=card();add(rights,text("照片存取權限",17,true))
         permission=text("",13,false,muted);add(rights,permission,6)
@@ -93,17 +100,18 @@ class MainActivity:Activity() {
         switchRow(settings,"僅非計量 Wi-Fi","避免行動網路及有流量限制的 Wi-Fi",s.wifi){s.wifi=it;Schedule.configure(this,true)}
         switchRow(settings,"僅充電時上傳","充電條件也適用手動同步",s.charge){s.charge=it;Schedule.configure(this,true)}
         switchRow(settings,"手機壓縮照片","長邊 2048 px，GPS 獨立入庫；永不修改手機原檔",s.compress){s.compress=it}
-        switchRow(settings,"包含影片","原始影片上傳，第一版不重新編碼影片",s.videos){s.videos=it;if(it&&!hasVideos(this))requestMedia()}
+        switchRow(settings,"包含影片","包含影片時可選擇手機端重新編碼",s.videos){s.videos=it;if(it&&!hasVideos(this))requestMedia()}
+        switchRow(settings,"智慧影片壓縮","長邊 1280px、低碼率保留原片；編碼失敗保留原片",s.compressVideos){s.compressVideos=it}
         val jobs=card();add(jobs,text("同步佇列",17,true))
         add(jobs,button("查看最近紀錄"){history()},9,dp(48))
         add(jobs,button("重試失敗項目"){val c=s.connection();if(c==null){toast("請先配對 NAS");return@button};queue.retry(c.scope);Schedule.configure(this,true);refresh()},8,dp(48))
-        add(root,text("Mini Album Sync 0.1.0-alpha.1",12,false,muted),16)
+        add(root,text("Mini Album Sync 0.2.0-alpha.1",12,false,muted),16)
         refresh()
     }
     private fun refresh() {
         if(!::status.isInitialized||isDestroyed)return
         val c=s.connection()
-        connected.text=if(c==null)"未連線 · 請在網頁「手機同步」建立授權碼" else "${c.username}\n${c.base}"
+        connected.text=if(pendingPair!=null)"等待網頁許可 · 驗證代碼 ${pendingPair!!.id.take(6).uppercase()}" else if(c==null)"未連線 · 請設定 NAS 網址並開啟網頁允許裝置" else "${c.username}\n${c.base}"
         status.text=s.lastStatus+(if(s.paused)"（已暫停）" else "")
         val st=if(c==null)Stats(0,0,0)else queue.stats(c.scope)
         counts.text="待上傳 ${st.pending}　已完成 ${st.complete}　失敗 ${st.failed}"
@@ -125,28 +133,62 @@ class MainActivity:Activity() {
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){super.onRequestPermissionsResult(requestCode,permissions,grantResults);refresh()}
     private fun pairDialog(){
+        pendingPair?.let{showPair(it);return}
+        if(pairing){toast("正在建立裝置請求");return}
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(12),dp(20),dp(4))}
         val base=EditText(this).apply{hint="https://nas.example.com/mini-album/";setText(s.baseHint());inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI;isSingleLine=true}
-        val token=EditText(this).apply{hint="貼上網頁產生的 64 字元授權碼";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSingleLine=true}
-        add(box,text("NAS 相簿網址",13,true));add(box,base);add(box,text("裝置授權碼",13,true),10);add(box,token);add(box,text("請先登入網頁，點選「手機同步」建立授權。重新配對會建立新的本機同步佇列，原本 NAS 照片不受影響。",12,false,muted),10)
-        val d=AlertDialog.Builder(this).setTitle("連線 NAS").setView(box).setNegativeButton("取消",null).setPositiveButton("驗證連線",null).create()
+        add(box,text("NAS 相簿網址",13,true));add(box,base)
+        add(box,text("無須手動輸入裝置授權碼。請在瀏覽器確認裝置及帳號，按允許後切回 APP。",12,false,muted),10)
+        val d=AlertDialog.Builder(this).setTitle("連線 NAS").setView(box).setNegativeButton("取消",null).setPositiveButton("建立裝置請求",null).create()
         d.setOnShowListener{
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
                 val url=try{Settings.normalize(base.text.toString())}catch(e:Exception){base.error=e.message?:"網址無效";return@setOnClickListener}
-                val code=token.text.toString().trim()
-                if(!Regex("[a-f0-9]{64}").matches(code)){token.error="授權碼格式不符";return@setOnClickListener}
-                val b=d.getButton(AlertDialog.BUTTON_POSITIVE);b.isEnabled=false
+                val b=d.getButton(AlertDialog.BUTTON_POSITIVE);b.isEnabled=false;pairing=true
                 background.execute{
                     try{
-                        val r=Api(url,code).ping()
-                        require(r.optInt("protocol")==1){"NAS 同步 API 版本不相容"}
-                        runOnUiThread{if(isFinishing||isDestroyed||!d.isShowing)return@runOnUiThread
-                            Schedule.cancel(this);s.save(url,code,r.getString("username"),r.getString("user_id"),r.getString("device_id"));d.dismiss();refresh();toast("NAS 已連線");if(!hasImages(this)||!hasGpsPermission(this))requestMedia()
+                        val r=Api(url,"").post("sync_pair_start",JSONObject().put("name","Android "+Build.MODEL.take(80)))
+                        val id=r.getString("request_id");val secret=r.getString("secret")
+                        require(Regex("[a-f0-9-]{36}").matches(id)&&Regex("[a-f0-9]{64}").matches(secret))
+                        val req=PairRequest(url,id,secret,android.os.SystemClock.elapsedRealtime()+300000)
+                        runOnUiThread{pairing=false;if(isFinishing||isDestroyed||!d.isShowing)return@runOnUiThread
+                            pendingPair=req;d.dismiss();refresh();showPair(req)
                         }
-                    }catch(e:Exception){runOnUiThread{if(d.isShowing){b.isEnabled=true;toast(if(e is ApiError)e.message?:"授權失敗" else "連線失敗：請確認網址、TLS 憑證與 NAS 版本")}}}
+                    }catch(e:Exception){runOnUiThread{pairing=false;if(d.isShowing){b.isEnabled=true;toast("無法建立裝置請求，請確認 NAS 已更新至 4.4、HTTPS 及網路正常")}}}
                 }
             }
         };d.show()
+    }
+    private fun showPair(req:PairRequest){
+        AlertDialog.Builder(this).setTitle("網頁許可裝置")
+            .setMessage("驗證代碼：${req.id.take(6).uppercase()}\n請確認網頁上的代碼相同，允許裝置後返回 APP。請求 5 分鐘內有效。")
+            .setPositiveButton("前往網頁"){_,_->
+                try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(req.base+"app-link.html#pair="+req.id)));handler.removeCallbacks(poll);handler.postDelayed(poll,1500)}
+                catch(_:Exception){toast("找不到可用瀏覽器")}
+            }.setNegativeButton("取消配對"){_,_->pendingPair=null;handler.removeCallbacks(poll);refresh()}.show()
+    }
+    private fun pollPair(){
+        val req=pendingPair?:return
+        if(isDestroyed)return
+        if(android.os.SystemClock.elapsedRealtime()>=req.deadline){pendingPair=null;refresh();toast("裝置配對逾時，請重新開始");return}
+        background.execute{
+            try{
+                val r=Api(req.base,req.secret).post("sync_pair_status",JSONObject().put("id",req.id))
+                runOnUiThread{
+                    if(isDestroyed||pendingPair!==req)return@runOnUiThread
+                    if(r.optBoolean("approved")){
+                        try{
+                            Schedule.cancel(this);s.save(req.base,req.secret,r.getString("username"),r.getString("user_id"),r.getString("device_id"))
+                            pendingPair=null;refresh();toast("NAS 已連線，可直接開啟網頁相簿")
+                            if(!isFinishing&&hasWindowFocus()&&(!hasImages(this)||!hasGpsPermission(this)))requestMedia()
+                        }catch(_:Exception){pendingPair=null;refresh();toast("無法儲存授權，請重新配對")}
+                    }else handler.postDelayed(poll,2500)
+                }
+            }catch(e:Exception){runOnUiThread{
+                if(isDestroyed||pendingPair!==req)return@runOnUiThread
+                if(e is ApiError&&e.code in listOf(401,404)){pendingPair=null;refresh();toast("配對已逾時或撤銷，請重新開始")}
+                else handler.postDelayed(poll,4000)
+            }}
+        }
     }
     private fun disconnect(){
         if(s.connection()==null)return
@@ -154,8 +196,23 @@ class MainActivity:Activity() {
             .setNegativeButton("取消",null).setPositiveButton("中斷"){_,_->Schedule.cancel(this);s.disconnect();refresh()}.show()
     }
     private fun openWeb(){
-        val base=s.connection()?.base?:s.baseHint()
-        try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(Settings.normalize(base))))}catch(_:Exception){toast("請先設定 NAS 網址")}
+        val c=s.connection()?:run{pairDialog();return}
+        if(openingWeb)return
+        openingWeb=true;toast("正在開啟網頁相簿…")
+        background.execute{
+            try{
+                val r=Api(c.base,c.token).post("sync_web_ticket")
+                val ticket=r.getString("ticket")
+                require(Regex("[a-f0-9]{64}").matches(ticket))
+                runOnUiThread{openingWeb=false;if(!isDestroyed&&!isFinishing&&s.sameScope(c)){
+                    try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(c.base+"app-link.html#login="+ticket)))}catch(_:Exception){toast("找不到可用瀏覽器")}
+                }}
+            }catch(e:Exception){runOnUiThread{openingWeb=false;if(!isDestroyed&&s.sameScope(c)){
+                if(e is ApiError&&e.code in listOf(401,403)) AlertDialog.Builder(this).setTitle("需要新版網頁許可").setMessage("舊版手動授權只能上傳。請重新配對，或直接開啟網頁登入。")
+                    .setPositiveButton("重新配對"){_,_->pairDialog()}.setNegativeButton("開啟網頁"){_,_->startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(c.base)))}.show()
+                else toast("無法取得網頁登入許可，請確認 NAS 版本與網路")
+            }}}
+        }
     }
     private fun startAuto(){
         if(!ready()||!hasImages(this)||(s.videos&&!hasVideos(this))){s.auto=false;refresh();toast("自動備份需要完整照片存取，不能只選部分照片");return}

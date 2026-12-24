@@ -4,6 +4,7 @@ on:
     paths:
       - 'android/**'
       - 'server/**'
+      - 'tests/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -16,6 +17,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Set up PHP 8.2 for NAS regression checks
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, gd, exif
+          coverage: none
+      - name: Validate NAS PHP and device approval
+        run: |
+          php -l server/api.php
+          php -l server/preview-lib.php
+          node --check server/app-link.js
+          python3 tests/test_pair.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -47,17 +60,17 @@ jobs:
             export ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-minialbum}"
             export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
             gradle --no-daemon :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk ../dist/Mini-Album-Sync-v0.1.0-alpha.1.apk
+            cp app/build/outputs/apk/release/app-release.apk ../dist/Mini-Album-Sync-v0.2.0-alpha.1.apk
             rm -f "$ANDROID_KEYSTORE_PATH"
           else
             gradle --no-daemon :app:assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../dist/Mini-Album-Sync-v0.1.0-alpha.1-test.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../dist/Mini-Album-Sync-v0.2.0-alpha.1-test.apk
           fi
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify ../dist/*.apk
       - name: Package NAS upgrade
         run: |
           mkdir -p dist
-          (cd server && zip -qr ../dist/Mini-Album-v4.3.0-NAS.zip . -x 'data/album.sqlite*' 'data/users/*')
+          (cd server && zip -qr ../dist/Mini-Album-v4.4.0-NAS.zip . -x 'data/album.sqlite*' 'data/users/*')
       - uses: actions/upload-artifact@v4
         with:
           name: Mini-Album-Sync-and-NAS
